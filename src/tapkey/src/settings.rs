@@ -1,17 +1,3 @@
-//! Settings window — lavender owner-draw, the SAME rendering pipeline
-//! as the overlay (WS_POPUP layered + per-pixel ARGB + coverage text + premultiplied blit).
-//!
-//! The tray is a pure launcher; ALL control lives here: double-tap window ±10 steppers
-//! (primary), tap radius ±1 (secondary), idle close ±500, move hold ±25 + scroll notches ±1
-//! (sensitivity), detection pause/resume toggle, close, quit.
-//! **Auto-save**: every change applies via config atomics AND persists to
-//! tapkey.toml immediately — no save button. A failed write shows a status and
-//! warns at exit; values stay live in memory either way.
-//!
-//! While this window is open, taps landing inside it are inert to the hook (the settings
-//! window consumes them — no detection, no outside-click dismiss); taps outside it still
-//! trigger the overlay. Closing resumes nothing explicitly — detection naturally resumes
-//! when the overlay closes (the global pause flag is separate).
 
 use std::sync::atomic::{AtomicIsize, AtomicU8, Ordering};
 
@@ -25,22 +11,18 @@ use crate::overlay::{
     blit, fill_rounded, stroke_rounded, BTN_PRESSED, BTN_RADIUS, ICON_DARK, ICON_WHITE, PANEL_RADIUS,
 };
 
-// Settings is a reading surface — opaque, unlike the see-through overlay.
-const SETTINGS_PANEL_BG: u32 = 0xFF1A1033; // solid dark purple
-const SETTINGS_BTN_FILL: u32 = 0xFF453670; // solid mid purple
+const SETTINGS_PANEL_BG: u32 = 0xFF1A1033;
+const SETTINGS_BTN_FILL: u32 = 0xFF453670;
 
 pub const SETTINGS_SIZE: (i32, i32) = (360, 520);
-const FLASH_TIMER_ID: usize = 20; // pressed-flash auto-clear if LUP never reaches us
+const FLASH_TIMER_ID: usize = 20;
 const FLASH_MS: u32 = 250;
 const VALUE_LAVENDER: u32 = 0xFFC4B5FD;
 
 static SETTINGS_HWND: AtomicIsize = AtomicIsize::new(0);
-static FLASH: AtomicU8 = AtomicU8::new(255); // pressed button index, 255 none
-static STATUS: AtomicU8 = AtomicU8::new(0); // 0 none, 2 auto-save failed (until next success)
+static FLASH: AtomicU8 = AtomicU8::new(255);
+static STATUS: AtomicU8 = AtomicU8::new(0);
 
-// ---------- layout (physical px) ----------
-// Button order: 0 win-10, 1 win+10, 2 rad-1, 3 rad+1, 4 idle-500, 5 idle+500,
-// 6 move-25, 7 move+25, 8 scroll-1, 9 scroll+1, 10 pause toggle, 11 close, 12 quit.
 fn btn_rects() -> [(f64, f64, f64, f64); 13] {
     [
         (234.0, 58.0, 52.0, 44.0),
@@ -76,7 +58,6 @@ fn settings_hwnd() -> HWND {
     HWND(SETTINGS_HWND.load(Ordering::SeqCst) as *mut core::ffi::c_void)
 }
 
-/// Is (x,y) inside the settings window's current screen rect? (0-size when closed.)
 pub fn point_in_settings(x: i32, y: i32) -> bool {
     let h = settings_hwnd();
     if h.is_invalid() {
@@ -88,7 +69,6 @@ pub fn point_in_settings(x: i32, y: i32) -> bool {
     }
 }
 
-// ---------- render ----------
 
 fn repaint(hwnd: HWND) -> Result<()> {
     let (w, h) = SETTINGS_SIZE;
@@ -100,7 +80,7 @@ fn repaint(hwnd: HWND) -> Result<()> {
     let rects = btn_rects();
     for (i, rect) in rects.iter().enumerate() {
         let is_p = flash as usize == i;
-        let state_fill = i == 10 && paused; // pause toggle shows lavender while paused
+        let state_fill = i == 10 && paused;
         let fill = if is_p || state_fill { BTN_PRESSED } else { SETTINGS_BTN_FILL };
         fill_rounded(&mut buf, w, h, *rect, BTN_RADIUS, fill);
         if !is_p && !state_fill {
@@ -108,7 +88,6 @@ fn repaint(hwnd: HWND) -> Result<()> {
         }
     }
 
-    // Labels + per-label colors (values in lavender accent; pressed labels dark).
     let mut labels: Vec<(f64, f64, f64, f64, String)> = Vec::new();
     let mut colors: Vec<u32> = Vec::new();
     let mut push = |rect: (f64, f64, f64, f64), text: String, col: u32| {
@@ -135,8 +114,6 @@ fn repaint(hwnd: HWND) -> Result<()> {
     for r in 0..5 {
         let y = ROW_Y[r];
         push((16.0, y, 120.0, 56.0), ROW_LABELS[r].into(), ICON_WHITE);
-        // Value box wide enough for "60000 ms" (94px @19px semibold) without touching
-        // the steppers at x=234: center 183 -> max span 136..230.
         push((136.0, y, 94.0, 56.0), values[r].clone(), VALUE_LAVENDER);
         for s in 0..2 {
             let i = r * 2 + s;
@@ -156,14 +133,10 @@ fn repaint(hwnd: HWND) -> Result<()> {
         .iter()
         .map(|(x, y, w, h, s)| (*x, *y, *w, *h, s.as_str()))
         .collect();
-    // 19px semibold, vertically centered.
     unsafe { blit(hwnd, w, h, buf, &refs, &colors, 19, true) }
 }
 
-// ---------- actions ----------
 
-/// Auto-save: persist after every change. Failure keeps the value live in memory
-/// and shows the status until the next successful write (exit warning still applies).
 fn persist() {
     if crate::config::save() {
         STATUS.store(0, Ordering::SeqCst);
@@ -193,9 +166,8 @@ fn execute(hwnd: HWND, i: usize) {
         }
         11 => close_settings(hwnd),
         12 => {
-            // Quit the whole app (quit lives here, not in a tray menu).
             if crate::overlay::is_visible() {
-                crate::overlay::dismiss_all("settings quit"); // releases any hold, hides the anchor dot
+                crate::overlay::dismiss_all("settings quit");
             }
             unsafe {
                 let _ = KillTimer(Some(hwnd), FLASH_TIMER_ID);
@@ -220,9 +192,6 @@ fn close_settings(hwnd: HWND) {
     println!("settings: closed");
 }
 
-/// Open from the tray (one tap). Already open → bring to front. Opening dismisses any
-/// currently open overlay layer; taps inside the settings window are inert to the hook
-/// (settings consumes them), taps outside it still trigger the overlay.
 pub fn open() {
     let existing = settings_hwnd();
     if !existing.is_invalid() {
@@ -251,7 +220,6 @@ pub fn open() {
             }
             SETTINGS_HWND.store(hwnd.0 as isize, Ordering::SeqCst);
             unsafe { let _ = ShowWindow(hwnd, SW_SHOW); }
-            // Re-assert topmost: other topmost windows can sit above us.
             unsafe {
                 let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0,
                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
@@ -273,13 +241,13 @@ fn create(x: i32, y: i32) -> Result<HWND> {
         wc.style = CS_HREDRAW | CS_VREDRAW;
         wc.lpfnWndProc = Some(settings_wnd_proc);
         wc.hInstance = hinst;
-        wc.hCursor = LoadCursorW(None, IDC_ARROW).unwrap_or_default(); // see overlay::create_overlay
+        wc.hCursor = LoadCursorW(None, IDC_ARROW).unwrap_or_default();
         let _ = RegisterClassExW(&mut wc);
         CreateWindowExW(
             WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
             w!("TapKeySettings"),
             w!("TapKey Settings"),
-            WS_POPUP, // layered windows need WS_POPUP (style 0 offsets client coords)
+            WS_POPUP,
             x,
             y,
             SETTINGS_SIZE.0,
@@ -314,9 +282,9 @@ unsafe extern "system" fn settings_wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM
             let _ = KillTimer(Some(hwnd), FLASH_TIMER_ID);
             let i = FLASH.swap(255, Ordering::SeqCst);
             if i != 255 {
-                execute(hwnd, i as usize); // execute at release (overlay convention)
+                execute(hwnd, i as usize);
                 if !settings_hwnd().is_invalid() {
-                    let _ = repaint(hwnd); // execute may have closed/quit the window
+                    let _ = repaint(hwnd);
                 }
             }
             LRESULT(0)

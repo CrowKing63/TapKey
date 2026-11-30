@@ -1,7 +1,3 @@
-//! Tray residency: a PURE LAUNCHER — one tap (left click) opens the settings
-//! window. No context menu, no double-click action. All control (pause/resume,
-//! quit) lives in the settings window. The icon changes while detection is paused
-//! so the tray shows state at a glance.
 
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
 
@@ -11,7 +7,6 @@ use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-/// Tray callback message: lParam carries the mouse message (WM_LBUTTONUP…).
 pub const WM_TRAY: u32 = WM_APP + 3;
 
 static MSG_HWND: AtomicIsize = AtomicIsize::new(0);
@@ -36,9 +31,6 @@ fn base_nid() -> NOTIFYICONDATAW {
     nid.uID = 1;
     nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
     nid.uCallbackMessage = WM_TRAY;
-    // Version 4 (same as WinForms NotifyIcon): a tap arrives as NIN_SELECT (0x0400)
-    // with the icon id packed into lParam's HIWORD. Tray callbacks are SENT messages
-    // from explorer — they must be handled in msg_wnd_proc, never in the loop body.
     nid.Anonymous.uVersion = NOTIFYICON_VERSION_4;
     let tip = "TapKey — tap to open settings";
     for (i, ch) in tip.encode_utf16().take(127).enumerate() {
@@ -47,7 +39,6 @@ fn base_nid() -> NOTIFYICONDATAW {
     nid
 }
 
-/// Register the tray icon. Call from the message-pump thread after the msg window exists.
 pub fn install(hwnd: HWND) -> Result<()> {
     MSG_HWND.store(hwnd.0 as isize, Ordering::SeqCst);
     unsafe {
@@ -58,7 +49,6 @@ pub fn install(hwnd: HWND) -> Result<()> {
     readd()
 }
 
-/// (Re-)add the icon — also used after explorer restarts (TaskbarCreated).
 pub fn readd() -> Result<()> {
     let mut nid = base_nid();
     nid.hIcon = icon(!crate::config::detection_enabled());
@@ -70,7 +60,6 @@ pub fn readd() -> Result<()> {
     Ok(())
 }
 
-/// Swap the icon to match the detection state (paused = gray + pause bars).
 pub fn update_icon() {
     if !ADDED.load(Ordering::SeqCst) {
         return;
@@ -102,23 +91,15 @@ pub fn remove() {
     }
 }
 
-/// Registered "TaskbarCreated" message — explorer restarted, re-add the icon.
 pub fn taskbar_created() -> u32 {
     TASKBAR_MSG.load(Ordering::SeqCst)
 }
 
-// ---------- icon drawing (supersampled software render into a 32bpp DIB) ----------
 
-/// 96×96 source icon (integer downscale to 16/24/32/48 tray slots), 4×4
-/// supersampling for antialiased edges. Active = full-bleed lavender squircle +
-/// dark "t" mark with detached tap dot (master: docs/assets/tapkey-icon.png);
-/// paused = gray squircle + dark pause bars. Geometry lives in the same 1024
-/// design space as scripts/render_icon_concepts.py.
 unsafe fn make_icon(paused: bool) -> Result<HICON> {
     const S: i32 = 96;
-    const SS: i32 = 4; // supersamples per axis
+    const SS: i32 = 4;
 
-    // straight-RGB palette: lavender #C4B5FD / gray #9CA3AF tile, dark purple #2A1B4D glyph
     let (tile, glyph) = if paused {
         ((156u32, 163u32, 175u32), (42u32, 27u32, 77u32))
     } else {
@@ -134,7 +115,6 @@ unsafe fn make_icon(paused: bool) -> Result<HICON> {
         disc(x, y, cx, cy, r)
     }
     fn tile_hit(x: f64, y: f64) -> bool {
-        // full-bleed squircle (superellipse n=4) — touches all four canvas edges
         let dx = (x - 512.0).abs();
         let dy = (y - 512.0).abs();
         let dx2 = dx * dx;
@@ -146,23 +126,21 @@ unsafe fn make_icon(paused: bool) -> Result<HICON> {
             return rrect(x, y, 350.0, 300.0, 450.0, 724.0, 50.0)
                 || rrect(x, y, 574.0, 300.0, 674.0, 724.0, 50.0);
         }
-        // t mark: ONE continuous stroke — round top cap + straight stem + quarter-arc
-        // tail (arc starts on the stem centerline, tangent to both edges: no seam).
         let stem = disc(x, y, 496.0, 222.0, 80.0)
             || (x >= 416.0 && x <= 576.0 && y >= 222.0 && y <= 642.0);
         let tail = {
             let dx = x - 656.0;
             let dy = y - 642.0;
             let d = if dx <= 0.0 && dy >= 0.0 {
-                (dx.hypot(dy) - 160.0).abs() // within the arc's quadrant: radial distance
+                (dx.hypot(dy) - 160.0).abs()
             } else {
-                (dx + 160.0).hypot(dy).min(dx.hypot(dy - 160.0)) // nearest endpoint
+                (dx + 160.0).hypot(dy).min(dx.hypot(dy - 160.0))
             };
             d <= 80.0
         };
         stem || tail
-            || rrect(x, y, 266.0, 302.0, 576.0, 462.0, 80.0) // crossbar left arm
-            || disc(x, y, 716.0, 382.0, 95.0) // detached tap dot (right arm)
+            || rrect(x, y, 266.0, 302.0, 576.0, 462.0, 80.0)
+            || disc(x, y, 716.0, 382.0, 95.0)
     }
 
     let hdc = CreateCompatibleDC(None);
@@ -170,7 +148,7 @@ unsafe fn make_icon(paused: bool) -> Result<HICON> {
         bmiHeader: BITMAPINFOHEADER {
             biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
             biWidth: S,
-            biHeight: -S, // top-down
+            biHeight: -S,
             biPlanes: 1,
             biBitCount: 32,
             biCompression: BI_RGB.0,
@@ -182,9 +160,6 @@ unsafe fn make_icon(paused: bool) -> Result<HICON> {
     let dib = CreateDIBSection(Some(hdc), &bi, DIB_RGB_COLORS, &mut bits, None, 0)?;
     let old = SelectObject(hdc, dib.into());
 
-    // Per pixel: count tile/glyph coverage over SS×SS subsamples, then composite
-    // glyph-over-tile with straight alpha. A 32bpp BI_RGB DIB pixel read as u32
-    // is 0xAARRGGBB (memory bytes B,G,R,A) — NOT the COLORREF 0x00BBGGRR order.
     let scale = 1024.0 / (S * SS) as f64;
     for py in 0..S {
         for px in 0..S {
@@ -216,7 +191,6 @@ unsafe fn make_icon(paused: bool) -> Result<HICON> {
         }
     }
 
-    // All-zero mask: with a 32bpp alpha color bitmap the mask is ignored.
     let mut mask_bits = std::ptr::null_mut();
     let mask = CreateDIBSection(Some(hdc), &bi, DIB_RGB_COLORS, &mut mask_bits, None, 0)?;
     for i in 0..(S * S) as usize {

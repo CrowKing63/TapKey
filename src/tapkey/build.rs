@@ -3,8 +3,6 @@ use std::path::PathBuf;
 use std::process::Command;
 
 fn main() {
-    // Embed the app icon (Explorer / taskbar / console window) as a Win32 resource.
-    // GNU toolchain: compile icon.rc with windres into a COFF object and link it.
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
     let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());
     let res = out_dir.join("icon.res");

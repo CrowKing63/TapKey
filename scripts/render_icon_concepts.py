@@ -1,7 +1,3 @@
-# TapKey tray icon — full-bleed "t" mark variants.
-# Renders 3 variants at 2048 -> 512 masters (2x+ over-render, zero padding),
-# derives 160/48/32/24/16 by downsampling, composes a light/dark comparison board.
-# Output: docs/assets/icon-concepts/  (never touches existing assets)
 import math, os
 from PIL import Image, ImageDraw, ImageFont
 
@@ -9,9 +5,9 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, "docs", "assets", "icon-concepts")
 os.makedirs(OUT, exist_ok=True)
 
-LAV = (196, 181, 253, 255)   # #C4B5FD
-DARK = (42, 27, 77, 255)     # #2A1B4D
-G = 2                        # geometry scale: design space 1024 -> canvas 2048
+LAV = (196, 181, 253, 255)
+DARK = (42, 27, 77, 255)
+G = 2
 S = 1024 * G
 
 def squircle(draw, cx, cy, r, fill, n=4.0, steps=1440):
@@ -31,16 +27,13 @@ def disc(draw, cx, cy, r, fill):
     draw.ellipse([(cx - r) * G, (cy - r) * G, (cx + r) * G, (cy + r) * G], fill=fill)
 
 def glyph_t(draw, fill, dot_bar=False):
-    # ONE continuous stroke: round top cap + straight stem + quarter-arc tail.
-    # The arc's first stamp is centered on the stem centerline at the rect bottom,
-    # tangent to both stem edges -> no seam/notch at the bend.
-    disc(draw, 496, 222, 80, fill)                            # rounded top
+    disc(draw, 496, 222, 80, fill)
     draw.rectangle([416 * G, 222 * G, 576 * G, 642 * G], fill=fill)
     if dot_bar:
-        rrect(draw, 266, 302, 576, 462, 80, fill)   # left arm only
-        disc(draw, 716, 382, 95, fill)              # tap dot as right arm
+        rrect(draw, 266, 302, 576, 462, 80, fill)
+        disc(draw, 716, 382, 95, fill)
     else:
-        rrect(draw, 266, 302, 756, 462, 80, fill)   # full crossbar
+        rrect(draw, 266, 302, 756, 462, 80, fill)
     cx, cy, R = 656, 642, 160
     for deg in range(180, 89, -1):
         a = math.radians(deg)
@@ -49,7 +42,7 @@ def glyph_t(draw, fill, dot_bar=False):
 def render(tile, glyph, dot_bar):
     im = Image.new("RGBA", (S, S), (0, 0, 0, 0))
     d = ImageDraw.Draw(im)
-    squircle(d, S / 2, S / 2, S / 2, tile)          # full-bleed: touches all 4 edges
+    squircle(d, S / 2, S / 2, S / 2, tile)
     glyph_t(d, glyph, dot_bar)
     return im.resize((512, 512), Image.LANCZOS)
 
@@ -64,29 +57,25 @@ for key, label, tile, glyph, db in variants:
     p = os.path.join(OUT, f"tapkey-t-{key}.png")
     m.save(p)
     masters[key] = m
-    # --- pixel verification (ground truth) ---
     bb = m.getbbox()
-    edge = m.getpixel((256, 2))          # top edge midpoint: must be tile, opaque
-    corner = m.getpixel((2, 2))          # outside squircle corner: transparent
-    stem = m.getpixel((256, 300))        # on stem below crossbar: glyph color
+    edge = m.getpixel((256, 2))
+    corner = m.getpixel((2, 2))
+    stem = m.getpixel((256, 300))
     print(f"[{key}] bbox={bb} edge={edge} corner_alpha={corner[3]} stem={stem}")
     assert bb == (0, 0, 512, 512), "not full-bleed"
     assert edge[3] == 255 and edge[:3] == tile[:3], "edge not tile color"
     assert corner[3] == 0, "corner should be transparent"
     assert stem[:3] == glyph[:3], "stem probe wrong"
 
-# --- derived sizes ---
 sizes = [160, 48, 32, 24, 16]
 derived = {k: {s: masters[k].resize((s, s), Image.LANCZOS) for s in sizes} for k in masters}
 
-# 24px hue check: lavender must survive (B > G separation)
 for k in masters:
     im24 = derived[k][24].convert("RGB")
     px = list(im24.getdata())
     lav_like = sum(1 for r, g, b in px if b > g + 15 and b > 120)
     print(f"[{k}] 24px lavender-ish pixels: {lav_like}/576")
 
-# --- comparison board ---
 FB = "C:/Windows/Fonts/malgunbd.ttf"
 f_title = ImageFont.truetype(FB, 34)
 f_sub = ImageFont.truetype(FB, 22)
@@ -114,7 +103,6 @@ for i, (key, label, tile, glyph, db) in enumerate(variants):
     d.text((32, y0 + 86), label, font=f_lab, fill=WHITE)
     chip(200, y0, LIGHT, derived[key][160])
     chip(416, y0, DARKCHIP, derived[key][160])
-    # small-size strip (taskbar-like dark)
     sx = 648
     d.rounded_rectangle([sx - 12, y0 + 40, sx + 244, y0 + 160], radius=12, fill=DARKCHIP)
     cx = sx + 8

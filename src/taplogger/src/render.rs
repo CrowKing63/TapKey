@@ -1,5 +1,3 @@
-//! Rendering: a full-screen click-through dot canvas (paint-style) and a terminal-style
-//! log panel. Both are per-pixel-alpha layered windows blitted with UpdateLayeredWindow.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -9,7 +7,6 @@ use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-// ---------------------------------------------------------------- colors (0xAARRGGBB)
 
 const BG_PANEL: u32 = 0xFF17141F;
 pub const C_LAVENDER: u32 = 0xFFC4B5FD;
@@ -26,22 +23,19 @@ const C_WHITE: u32 = 0xFFFFFFFF;
 const C_DARK: u32 = 0xFF2A2438;
 
 const DOWN_PALETTE: [u32; 6] = [C_LAVENDER, C_TEAL, C_ORANGE, C_PINK, C_LIME, C_BLUE];
-/// Newest events kept on the canvas (~30 taps); older marks are redrawn away.
 const MAX_MARKS: usize = 60;
 
-// ---------------------------------------------------------------- shared blit
 
-/// Blit a premultiplied RGBA buffer (w*h u32) onto a layered window at its top-left.
 unsafe fn blit(hwnd: HWND, w: i32, h: i32, buf: &[u32]) -> Result<()> {
     let hdc_mem = CreateCompatibleDC(None);
     let bi = BITMAPINFO {
         bmiHeader: BITMAPINFOHEADER {
             biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
             biWidth: w,
-            biHeight: -h, // top-down
+            biHeight: -h,
             biPlanes: 1,
             biBitCount: 32,
-            biCompression: 0, // BI_RGB
+            biCompression: 0,
             ..Default::default()
         },
         bmiColors: [RGBQUAD::default(); 1],
@@ -54,10 +48,10 @@ unsafe fn blit(hwnd: HWND, w: i32, h: i32, buf: &[u32]) -> Result<()> {
     let mut wp = RECT::default();
     GetWindowRect(hwnd, &mut wp)?;
     let blend = BLENDFUNCTION {
-        BlendOp: 0, // AC_SRC_OVER
+        BlendOp: 0,
         BlendFlags: 0,
         SourceConstantAlpha: 255,
-        AlphaFormat: 1, // AC_SRC_ALPHA
+        AlphaFormat: 1,
     };
     UpdateLayeredWindow(
         hwnd,
@@ -74,11 +68,7 @@ unsafe fn blit(hwnd: HWND, w: i32, h: i32, buf: &[u32]) -> Result<()> {
     Ok(())
 }
 
-// ---------------------------------------------------------------- GDI text helper
 
-/// Render `text` into a transparent premultiplied RGBA tile via a black-on-white
-/// coverage pass. GDI TextOut zeroes alpha on 32bpp DIBs, so drawing text straight
-/// into an ARGB buffer renders faint/invisible — coverage readback is the reliable path.
 fn text_rgba(text: &str, height_px: i32, fg: u32, mono: bool) -> Option<(Vec<u32>, i32, i32)> {
     let wc16: Vec<u16> = text.encode_utf16().collect();
     if wc16.is_empty() {
@@ -90,11 +80,11 @@ fn text_rgba(text: &str, height_px: i32, fg: u32, mono: bool) -> Option<(Vec<u32
         lf.lfHeight = -height_px;
         let face: Vec<u16> = if mono {
             lf.lfWeight = 400;
-            lf.lfCharSet = FONT_CHARSET(0); // DEFAULT
+            lf.lfCharSet = FONT_CHARSET(0);
             "Consolas".encode_utf16().collect()
         } else {
             lf.lfWeight = 700;
-            lf.lfCharSet = FONT_CHARSET(9); // HANGEUL — covers Hangul + digits + arrows
+            lf.lfCharSet = FONT_CHARSET(9);
             "Malgun Gothic".encode_utf16().collect()
         };
         for (i, c) in face.iter().enumerate() {
@@ -105,7 +95,7 @@ fn text_rgba(text: &str, height_px: i32, fg: u32, mono: bool) -> Option<(Vec<u32
         let font = CreateFontIndirectW(&lf);
         SelectObject(hdc, font.into());
         SetBkMode(hdc, TRANSPARENT);
-        SetTextColor(hdc, COLORREF(0x00000000)); // black glyphs on white → coverage
+        SetTextColor(hdc, COLORREF(0x00000000));
 
         let mut sz = SIZE::default();
         if !GetTextExtentPoint32W(hdc, &wc16, &mut sz).as_bool() {
@@ -123,7 +113,7 @@ fn text_rgba(text: &str, height_px: i32, fg: u32, mono: bool) -> Option<(Vec<u32
                 biHeight: -th,
                 biPlanes: 1,
                 biBitCount: 32,
-                biCompression: 0, // BI_RGB
+                biCompression: 0,
                 ..Default::default()
             },
             bmiColors: [RGBQUAD::default(); 1],
@@ -140,7 +130,7 @@ fn text_rgba(text: &str, height_px: i32, fg: u32, mono: bool) -> Option<(Vec<u32
         SelectObject(hdc, dib.into());
         let px = bits as *mut u32;
         for i in 0..(tw * th) as usize {
-            *px.add(i) = 0xFFFFFFFF; // white background
+            *px.add(i) = 0xFFFFFFFF;
         }
         if !TextOutW(hdc, 2, 2, &wc16).as_bool() {
             DeleteObject(font.into());
@@ -148,7 +138,6 @@ fn text_rgba(text: &str, height_px: i32, fg: u32, mono: bool) -> Option<(Vec<u32
             return None;
         }
 
-        // coverage = 255 - luminance; composite fg premultiplied by coverage
         let (fr, fg_c, fb) = ((fg >> 16) & 0xFF, (fg >> 8) & 0xFF, fg & 0xFF);
         let mut out = vec![0u32; (tw * th) as usize];
         for i in 0..out.len() {
@@ -167,7 +156,6 @@ fn text_rgba(text: &str, height_px: i32, fg: u32, mono: bool) -> Option<(Vec<u32
     }
 }
 
-/// Render + composite text with its top-left at (x, y).
 fn put_text(buf: &mut [u32], w: i32, h: i32, x: i32, y: i32, text: &str, size: i32, color: u32, mono: bool) {
     if let Some(tile) = text_rgba(text, size, color, mono) {
         let (tw, th) = (tile.1, tile.2);
@@ -175,8 +163,6 @@ fn put_text(buf: &mut [u32], w: i32, h: i32, x: i32, y: i32, text: &str, size: i
     }
 }
 
-// ---------------------------------------------------------------- small shape primitives
-// All operate on a premultiplied RGBA buffer, origin top-left, y down.
 
 fn over(dst: &mut u32, src: u32) {
     let sa = ((src >> 24) & 0xFF) as f64;
@@ -244,7 +230,6 @@ fn fill_rect(buf: &mut [u32], w: i32, h: i32, x0: i32, y0: i32, x1: i32, y1: i32
     }
 }
 
-/// Composite a text tile (from text_rgba) onto the buffer centered at (cx, cy).
 fn paste(buf: &mut [u32], w: i32, h: i32, cx: i32, cy: i32, tile: &(Vec<u32>, i32, i32)) {
     let px: &Vec<u32> = &tile.0;
     let tw: i32 = tile.1;
@@ -269,9 +254,7 @@ fn paste(buf: &mut [u32], w: i32, h: i32, cx: i32, cy: i32, tile: &(Vec<u32>, i3
     }
 }
 
-// ---------------------------------------------------------------- canvas (paint layer)
 
-/// Full-screen click-through layered window: every tap stamps a persistent mark.
 pub struct Canvas {
     hwnd: HWND,
     w: i32,
@@ -319,13 +302,11 @@ impl Canvas {
             hwnd,
             w,
             h,
-            buf: vec![0u32; (w * h) as usize], // fully transparent
+            buf: vec![0u32; (w * h) as usize],
             recent: Vec::new(),
         })
     }
 
-    /// Stamp marks for a batch of new events; `start_idx` = log index of evs[0].
-    /// Only the newest MAX_MARKS events stay on screen — older marks are redrawn away.
     pub fn stamp(&mut self, evs: &[crate::hooklog::Ev], start_idx: u32) {
         if evs.is_empty() {
             return;
@@ -405,7 +386,6 @@ unsafe extern "system" fn canvas_wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, 
     }
 }
 
-// ---------------------------------------------------------------- panel (terminal-style log)
 
 pub static CLEAR_REQUESTED: AtomicBool = AtomicBool::new(false);
 pub static QUIT_REQUESTED: AtomicBool = AtomicBool::new(false);
@@ -413,15 +393,13 @@ pub static REPAINT_REQUESTED: AtomicBool = AtomicBool::new(false);
 pub static PUMP_TICK: AtomicBool = AtomicBool::new(false);
 static FOCUSED: AtomicBool = AtomicBool::new(false);
 
-/// Timer ids (hosted on the panel window) and the hard runtime cap.
 pub const UI_TIMER_ID: u32 = 101;
 pub const HARD_TIMER_ID: u32 = 102;
-/// Observe-only tool — hard cap so it can't run forever unnoticed.
-pub const HARD_LIMIT_MS: u32 = 1_800_000; // 30 min
+pub const HARD_LIMIT_MS: u32 = 1_800_000;
 
 pub const PANEL_W: i32 = 480;
 pub const PANEL_H: i32 = 680;
-const BTN_CLEAR: (i32, i32, i32, i32) = (16, 118, 220, 36);   // x,y,w,h (client coords)
+const BTN_CLEAR: (i32, i32, i32, i32) = (16, 118, 220, 36);
 const BTN_QUIT: (i32, i32, i32, i32) = (244, 118, 220, 36);
 const BTN_MINUS: (i32, i32, i32, i32) = (110, 90, 44, 26);
 const BTN_PLUS: (i32, i32, i32, i32) = (160, 90, 44, 26);
@@ -465,10 +443,8 @@ pub struct Panel {
 }
 
 impl Panel {
-    /// The panel's window handle (hosts the drain + hard-cap timers).
     pub fn hwnd(&self) -> HWND { self.hwnd }
 
-    /// Whether the panel currently has keyboard focus (clicking it gives focus).
     pub fn focused() -> bool {
         FOCUSED.load(Ordering::Relaxed)
     }
@@ -509,20 +485,16 @@ impl Panel {
         Ok(Self { hwnd })
     }
 
-    /// `lines`: (text, color), newest last. Always shows the tail that fits.
     pub fn repaint(&self, lines: &[(String, u32)], stats: &Stats, focused: bool) {
         let w = PANEL_W;
         let h = PANEL_H;
         let mut buf = vec![BG_PANEL; (w * h) as usize];
 
-        // focus dot (top-right)
         fill_circle(&mut buf, w, h, (w - 24) as f64, 30.0, 6.0, if focused { C_LIME } else { C_DIM });
-        // button backgrounds
         for &(bx, by, bw, bh) in &[BTN_CLEAR, BTN_QUIT, BTN_MINUS, BTN_PLUS] {
             fill_rect(&mut buf, w, h, bx, by, bx + bw, by + bh, 0xFF2A2438);
         }
 
-        // title + status
         put_text(&mut buf, w, h, 16, 14, "TAP LOGGER", 22, C_LAVENDER, false);
         put_text(
             &mut buf, w, h, 16, 50,
@@ -535,7 +507,6 @@ impl Panel {
         let avg = if stats.n_gap_down > 0 { stats.sum_gap_down / stats.n_gap_down as u64 } else { 0 };
         put_text(&mut buf, w, h, 16, 72, &format!("maxHold={}ms  avgGapDown={}ms", stats.max_hold, avg), 14, C_GRAY, true);
 
-        // cluster window row + -10/+10 adjust buttons
         put_text(&mut buf, w, h, 16, 94, &format!("win={}ms", crate::hooklog::cluster_window()), 14, C_YELLOW, true);
         put_text(&mut buf, w, h, BTN_MINUS.0 + 8, BTN_MINUS.1 + 5, "-10", 14, C_LAVENDER, true);
         put_text(&mut buf, w, h, BTN_PLUS.0 + 8, BTN_PLUS.1 + 5, "+10", 14, C_LAVENDER, true);
@@ -545,11 +516,9 @@ impl Panel {
             put_text(&mut buf, w, h, 214, 94, &stats.last_desc, 14, C_DIM, true);
         }
 
-        // buttons
         put_text(&mut buf, w, h, BTN_CLEAR.0 + 20, BTN_CLEAR.1 + 8, "CLEAR", 15, C_LAVENDER, false);
         put_text(&mut buf, w, h, BTN_QUIT.0 + 20, BTN_QUIT.1 + 8, "QUIT", 15, C_RED, false);
 
-        // log lines (tail)
         let body_h = h - BODY_TOP - 14;
         let max_lines = (body_h / LINE_H) as usize;
         let start = lines.len().saturating_sub(max_lines);
@@ -568,10 +537,7 @@ impl Panel {
     }
 }
 
-// ---------------------------------------------------------------- double-tap flash (corner toast)
 
-/// Brief corner toast shown when a cluster (same-point double-tap within 300ms) fires.
-/// Click-through + topmost; the main loop hides it ~700ms after the last cluster.
 pub struct Flash {
     hwnd: HWND,
     w: i32,
@@ -601,11 +567,9 @@ impl Flash {
         Ok(Self { hwnd, w, h })
     }
 
-    /// Render + show the toast with the detected down-to-down gap.
     pub fn show(&self, gap_ms: u64) {
         let (w, h) = (self.w, self.h);
         let mut buf = vec![0xFF1A1033u32; (w * h) as usize];
-        // 2px red border
         fill_rect(&mut buf, w, h, 0, 0, w, 2, C_RED);
         fill_rect(&mut buf, w, h, 0, h - 2, w, h, C_RED);
         fill_rect(&mut buf, w, h, 0, 0, 2, h, C_RED);
@@ -614,7 +578,6 @@ impl Flash {
         put_text(&mut buf, w, h, 16, 52, &format!("gap {}ms", gap_ms), 16, C_LAVENDER, true);
         let _ = unsafe { blit(self.hwnd, w, h, &buf) };
         unsafe {
-            // re-assert topmost (other topmost apps may have re-ordered above us)
             let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
             ShowWindow(self.hwnd, SW_SHOW);
         }
@@ -657,8 +620,8 @@ unsafe extern "system" fn panel_wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, l
         WM_KEYDOWN => {
             let vk = wparam.0 as u32;
             match vk {
-                0x1B | 0x51 => QUIT_REQUESTED.store(true, Ordering::Relaxed), // Esc / Q
-                0x43 => CLEAR_REQUESTED.store(true, Ordering::Relaxed),        // C
+                0x1B | 0x51 => QUIT_REQUESTED.store(true, Ordering::Relaxed),
+                0x43 => CLEAR_REQUESTED.store(true, Ordering::Relaxed),
                 _ => {}
             }
             LRESULT(0)

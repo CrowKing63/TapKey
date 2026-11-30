@@ -13,7 +13,6 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      # mingw-w64 gcc + windres (build.rs compiles icon.rc with windres)
       - uses: msys2/setup-msys2@v2
         id: msys2
         with:
@@ -34,7 +33,6 @@ jobs:
         shell: pwsh
         run: |
           $v = $env:GITHUB_REF_NAME -replace '^v', ''
-          # (?m)^ anchors to the package version line — never touch dependency versions
           (Get-Content src/tapkey/Cargo.toml -Raw) -replace '(?m)^version = "[^"]+"', "version = `"$v`"" |
             Set-Content src/tapkey/Cargo.toml -NoNewline
 

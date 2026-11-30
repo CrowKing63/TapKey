@@ -1,10 +1,3 @@
-//! taplogger — observe-only tap logging app.
-//!
-//! A full-screen click-through canvas stamps a dot for every tap (paint-style), a
-//! terminal-style panel shows a live per-event record (time + coords + gaps), and everything
-//! is appended to a file under logs/ (relative to the working directory) for offline
-//! analysis. The hook never
-//! swallows or modifies any event, so apps behave exactly as if this process didn't exist.
 
 mod hooklog;
 mod render;
@@ -26,11 +19,9 @@ fn main() -> Result<()> {
     let t0 = hooklog::t0();
     let unix_start_ms = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
 
-    // ---- screen (physical pixels — Per-Monitor-V2 aware) ----
     let screen_w = unsafe { GetSystemMetrics(SM_CXSCREEN) };
     let screen_h = unsafe { GetSystemMetrics(SM_CYSCREEN) };
 
-    // ---- log file (for offline analysis) ----
     std::fs::create_dir_all("logs")?;
     let path = format!("logs/taplogger-{}.txt", unix_start_ms);
     let mut file = std::io::BufWriter::new(std::fs::File::create(&path)?);
@@ -44,7 +35,6 @@ fn main() -> Result<()> {
     writeln!(file, "  !!CLUSTER = two LBUTTONDOWNs within {}ms (panel -10/+10 buttons) at ≤{}px", hooklog::cluster_window(), hooklog::CLUSTER_RADIUS_PX)?;
     file.flush()?;
 
-    // ---- windows ----
     let mut canvas = render::Canvas::new(screen_w, screen_h)?;
     let panel = render::Panel::new(screen_w - render::PANEL_W - 16, 24)?;
     let flash = render::Flash::new(screen_w - 236, screen_h - 100)?;
@@ -59,7 +49,6 @@ fn main() -> Result<()> {
     println!("log file: {}", path);
     println!("screen={}x{} panel={}x{} hard cap={}min", screen_w, screen_h, render::PANEL_W, render::PANEL_H, render::HARD_LIMIT_MS / 60_000);
 
-    // ---- message loop ----
     let mut lines: Vec<(String, u32)> = Vec::new();
     let mut stats = render::Stats::default();
     let mut idx_counter: u32 = 0;
@@ -134,7 +123,6 @@ fn main() -> Result<()> {
         }
     }
 
-    // ---- final summary ----
     let duration_s = (hooklog::t0() - t0) / 1000;
     writeln!(file, "== SUMMARY")?;
     writeln!(file, "duration={}s events={} Ld={} Lu={} Rd={} Ru={} Wh={} clusters={}", duration_s, stats.ev, stats.ld, stats.lu, stats.rd, stats.ru, stats.wh, stats.cl)?;
@@ -150,7 +138,6 @@ fn main() -> Result<()> {
     Ok(())
 }
 
-// ---------------------------------------------------------------- helpers
 
 fn wall(unix_ms: u64) -> String {
     let s = (unix_ms / 1000) % 86_400;

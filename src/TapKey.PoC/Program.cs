@@ -12,7 +12,7 @@ internal static class Program
     const int WindowMs = 300;
     const int RadiusPx = 25;
     const int SameTapGapMs = 80;
-    const float DpiScale = 1.5f; // physical→logical divisor (example: 150% display scaling)
+    const float DpiScale = 1.5f;
 
     static string _logPath;
     static DateTime _start = DateTime.Now;
@@ -62,8 +62,8 @@ internal static class Program
         unsafe
         {
             byte* p = (byte*)lParam;
-            int cx = *(int*)p;           // physical x
-            int cy = *(int*)(p + 4);     // physical y
+            int cx = *(int*)p;
+            int cy = *(int*)(p + 4);
 
             long now = (long)(DateTime.Now - _start).TotalMilliseconds;
 
@@ -95,7 +95,6 @@ internal static class Program
 
     static void ShowOverlay(int physX, int physY)
     {
-        // Convert to logical for both WinForms AND SetCursorPos (DPI-unaware app)
         int logX = (int)(physX / DpiScale);
         int logY = (int)(physY / DpiScale);
 
@@ -115,7 +114,6 @@ internal static class Program
         try { File.AppendAllText(_logPath, line); } catch { }
     }
 
-    // ── P/Invoke ──
 
     [DllImport("user32.dll")]
     static extern bool SetCursorPos(int x, int y);
@@ -133,7 +131,6 @@ internal static class Program
     [DllImport("user32.dll")]
     static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
 
-    // ── Win32 structs ──
 
     [StructLayout(LayoutKind.Sequential)]
     struct INPUT
@@ -154,11 +151,10 @@ internal static class Program
         public IntPtr dwExtraInfo;
     }
 
-    // ── Overlay Form ──
 
     class OverlayForm : Form
     {
-        readonly int _x, _y; // LOGICAL coordinates (for both positioning and SetCursorPos)
+        readonly int _x, _y;
 
         public OverlayForm(int x, int y)
         {
@@ -186,18 +182,17 @@ internal static class Program
             Controls.Add(btnHold);
             Controls.Add(btnClose);
 
-            // Position in logical coordinates
             Location = new Point(_x + 10, _y + 10);
         }
 
         void DoRightClick()
         {
             Program.Log($"OVERLAY: right-click at log=({_x},{_y})");
-            SetCursorPos(_x, _y); // logical coords for DPI-unaware app
+            SetCursorPos(_x, _y);
             Thread.Sleep(100);
-            MouseButton(0x0008); // right down
+            MouseButton(0x0008);
             Thread.Sleep(50);
-            MouseButton(0x0010); // right up
+            MouseButton(0x0010);
             Close();
         }
 
@@ -206,9 +201,9 @@ internal static class Program
             Program.Log($"OVERLAY: hold 2s at log=({_x},{_y})");
             SetCursorPos(_x, _y);
             Thread.Sleep(100);
-            MouseButton(0x0002); // left down
+            MouseButton(0x0002);
             Thread.Sleep(2000);
-            MouseButton(0x0004); // left up
+            MouseButton(0x0004);
             Program.Log("OVERLAY: hold released");
             Close();
         }
