@@ -1,6 +1,5 @@
 
-use std::sync::{atomic::{AtomicI32, AtomicIsize, AtomicU32, AtomicU64, AtomicU8, Ordering}, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::atomic::{AtomicI32, AtomicIsize, AtomicU32, AtomicU8, Ordering};
 
 use windows::core::{Result, w};
 use windows::Win32::Foundation::*;
@@ -10,18 +9,13 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 pub const OVERLAY_SIZE: (i32, i32) = (224, 318);
-pub const DPAD_SIZE: (i32, i32) = (326, 326);
 pub const MOVE_SIZE: (i32, i32) = (224, 224);
 pub const IDLE_TIMER_ID: u32 = 2;
-pub const HOLD_TIMER_ID: u32 = 3;
-pub const REPEAT_TIMER_ID: u32 = 4;
 pub const FLASH_TIMER_ID: u32 = 6;
 pub const RESTORE_TIMER_ID: u32 = 7;
 pub const ACTION_CLOSE_TIMER_ID: u32 = 8;
 pub const MOVE_HOLD_TIMER_ID: u32 = 9;
 pub const PROBE_TIMER_ID: u32 = 10;
-const HOLD_FIRST_MS: u32 = 400;
-const REPEAT_MS: u32 = 90;
 const FLASH_MS: u32 = 250;
 const RESTORE_MS: u32 = 150;
 const ACTION_CLOSE_MS: u32 = 250;
@@ -77,40 +71,13 @@ pub fn hit_test(p: POINT) -> Option<usize> {
 
 
 #[derive(Clone, Copy)]
-struct DpadCell {
+struct GridCell {
     rect: (f64, f64, f64, f64),
     dir: u8,
 }
 
-fn dpad_cells() -> [DpadCell; 9] {
-    let bs = (DPAD_SIZE.0 as f64 - 2.0 * PAD_X - 2.0 * GAP) / 3.0;
-    let p = PAD_X;
-    [
-        DpadCell { rect: (p, p, bs, bs), dir: 4 },
-        DpadCell { rect: (p + bs + GAP, p, bs, bs), dir: 0 },
-        DpadCell { rect: (p + 2.0 * (bs + GAP), p, bs, bs), dir: 1 },
-        DpadCell { rect: (p, p + bs + GAP, bs, bs), dir: 5 },
-        DpadCell { rect: (p + bs + GAP, p + bs + GAP, bs, bs), dir: 9 },
-        DpadCell { rect: (p + 2.0 * (bs + GAP), p + bs + GAP, bs, bs), dir: 2 },
-        DpadCell { rect: (p, p + 2.0 * (bs + GAP), bs, bs), dir: 6 },
-        DpadCell { rect: (p + bs + GAP, p + 2.0 * (bs + GAP), bs, bs), dir: 3 },
-        DpadCell { rect: (p + 2.0 * (bs + GAP), p + 2.0 * (bs + GAP), bs, bs), dir: 7 },
-    ]
-}
-
-static DPAD_HELD: AtomicU8 = AtomicU8::new(255);
-static DPAD_PLANNING: AtomicU8 = AtomicU8::new(0);
-static DPAD_PENDING_DROP: AtomicU8 = AtomicU8::new(0);
-static REPLAY_GUARD_UNTIL: AtomicU64 = AtomicU64::new(0);
-const REPLAY_GUARD_MS: u64 = 120;
-
-fn now_ms() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64
-}
-static DRAG_PATH: Mutex<Vec<(i32, i32)>> = Mutex::new(Vec::new());
 static ANCHOR_HWND: AtomicIsize = AtomicIsize::new(0);
 static MAIN_HWNDA: AtomicIsize = AtomicIsize::new(0);
-static DPAD_HWNDA: AtomicIsize = AtomicIsize::new(0);
 static MOVE_HWNDA: AtomicIsize = AtomicIsize::new(0);
 static VISIBLE_HWND: AtomicIsize = AtomicIsize::new(0);
 static ANCHOR_X: AtomicI32 = AtomicI32::new(i32::MIN);
@@ -129,25 +96,14 @@ fn dir_vec(d: u8) -> (f64, f64) {
     }
 }
 
-pub fn dpad_hit_test(p: POINT) -> Option<usize> {
-    for (i, c) in dpad_cells().iter().enumerate() {
-        let (x, y, w, h) = c.rect;
-        if (p.x as f64) >= x && (p.x as f64) < x + w && (p.y as f64) >= y && (p.y as f64) < y + h {
-            return Some(i);
-        }
-    }
-    None
-}
-
-
-fn move_cells() -> [DpadCell; 4] {
+fn move_cells() -> [GridCell; 4] {
     let bs = (MOVE_SIZE.0 as f64 - 2.0 * PAD_X - GAP) / 2.0;
     let p = PAD_X;
     [
-        DpadCell { rect: (p, p, bs, bs), dir: 0 },
-        DpadCell { rect: (p + bs + GAP, p, bs, bs), dir: 3 },
-        DpadCell { rect: (p, p + bs + GAP, bs, bs), dir: 5 },
-        DpadCell { rect: (p + bs + GAP, p + bs + GAP, bs, bs), dir: 2 },
+        GridCell { rect: (p, p, bs, bs), dir: 0 },
+        GridCell { rect: (p + bs + GAP, p, bs, bs), dir: 3 },
+        GridCell { rect: (p, p + bs + GAP, bs, bs), dir: 5 },
+        GridCell { rect: (p + bs + GAP, p + bs + GAP, bs, bs), dir: 2 },
     ]
 }
 
@@ -257,6 +213,53 @@ fn set_cursor_move(on: bool) {
 
 fn disarm_cursor_move() {
     CURSOR_MOVE.store(0, Ordering::SeqCst);
+}
+
+static DRAG_MOVE: AtomicU8 = AtomicU8::new(0);
+
+pub fn drag_armed() -> bool {
+    DRAG_MOVE.load(Ordering::SeqCst) == 1
+}
+
+fn set_drag_move(on: bool) {
+    DRAG_MOVE.store(on as u8, Ordering::SeqCst);
+}
+
+fn disarm_drag() {
+    DRAG_MOVE.store(0, Ordering::SeqCst);
+}
+
+fn clear_pending_action() {
+    PENDING_ACTION.store(255, Ordering::SeqCst);
+    FLASH.store(255, Ordering::SeqCst);
+    MOVE_PENDING.store(255, Ordering::SeqCst);
+    MOVE_PRESSED.store(255, Ordering::SeqCst);
+}
+
+pub fn execute_drag(x: i32, y: i32) {
+    let (px, py) = anchor();
+    let path = path_segment(px, py, x, y);
+    replay_drag(&path);
+    println!("drag: replayed {} point(s) from ({px},{py}) to ({x},{y})", path.len());
+}
+
+fn path_segment(x0: i32, y0: i32, x1: i32, y1: i32) -> Vec<(i32, i32)> {
+    let dx = x1 - x0;
+    let dy = y1 - y0;
+    let dist = (dx as f64).hypot(dy as f64);
+    if dist < 1.0 {
+        return vec![(x0, y0), (x1, y1)];
+    }
+    let n = (dist / DRAG_STEP_PX as f64).ceil().max(1.0) as i32;
+    let mut path = Vec::with_capacity(n as usize + 1);
+    path.push((x0, y0));
+    for i in 1..=n {
+        let t = i as f64 / n as f64;
+        let nx = (x0 as f64 + (x1 - x0) as f64 * t).round() as i32;
+        let ny = (y0 as f64 + (y1 - y0) as f64 * t).round() as i32;
+        path.push((nx, ny));
+    }
+    path
 }
 
 pub fn execute_cursor_move(x: i32, y: i32) {
@@ -470,42 +473,6 @@ fn perform_main_action(hwnd: HWND, action: &str) {
     }
 }
 
-fn perform_dpad_action(hwnd: HWND, i: usize) {
-    let cell = dpad_cells()[i];
-    if cell.dir == 9 {
-        let was = DPAD_PLANNING.load(Ordering::SeqCst);
-        if was == 0 {
-            let (px, py) = anchor();
-            *DRAG_PATH.lock().unwrap() = vec![(px, py)];
-            DPAD_PLANNING.store(1, Ordering::SeqCst);
-            move_anchor(px, py);
-            println!("dpad: grab — planning from ({px},{py})");
-        } else {
-            let path = DRAG_PATH.lock().unwrap().clone();
-            DPAD_PLANNING.store(0, Ordering::SeqCst);
-            replay_drag(&path);
-            REPLAY_GUARD_UNTIL.store(now_ms() + REPLAY_GUARD_MS, Ordering::SeqCst);
-            schedule_action_close(hwnd);
-            let (px, py) = anchor();
-            move_anchor(px, py);
-            println!("dpad: release — replay {} point(s)", path.len());
-        }
-    } else if DPAD_PLANNING.load(Ordering::SeqCst) == 1 {
-        const NAMES: [&str; 8] = ["up", "up-right", "right", "down", "up-left", "left", "down-left", "down-right"];
-        let (vx, vy) = dir_vec(cell.dir);
-        let mut path = DRAG_PATH.lock().unwrap();
-        let (lx, ly) = path.last().copied().unwrap_or_else(|| anchor());
-        let nx = lx + (vx * DRAG_STEP_PX as f64) as i32;
-        let ny = ly + (vy * DRAG_STEP_PX as f64) as i32;
-        path.push((nx, ny));
-        drop(path);
-        move_anchor(nx, ny);
-        println!("dpad: step {} -> ({nx},{ny})", NAMES[cell.dir as usize]);
-    } else {
-        println!("dpad: step ignored — not planning (tap center first)");
-    }
-}
-
 fn replay_drag(path: &[(i32, i32)]) {
     if path.is_empty() {
         return;
@@ -576,10 +543,6 @@ pub(crate) const BTN_FILL: u32 = 0x8C453670;
 pub(crate) const BTN_PRESSED: u32 = 0xFFC4B5FD;
 pub(crate) const ICON_WHITE: u32 = 0xFFFFFFFF;
 pub(crate) const ICON_DARK: u32 = 0xFF2A1B4D;
-const DPAD_PANEL_BG: u32 = 0x660C2B2E;
-const DPAD_BTN_FILL: u32 = 0x8C11555A;
-const DPAD_PRESSED: u32 = 0xFF2DD4BF;
-const DPAD_ICON_DARK: u32 = 0xFF0B3236;
 
 const MOVE_PANEL_BG: u32 = 0x662B1F0C;
 const MOVE_BTN_FILL: u32 = 0x8C4A3811;
@@ -806,20 +769,6 @@ fn draw_move(buf: &mut [u32], img_w: i32, img_h: i32, btn: &Btn, color: u32) {
     }
 }
 
-fn draw_center_btn(buf: &mut [u32], img_w: i32, img_h: i32, btn: &DpadCell, filled: bool, color: u32) {
-    let (x, y, w, h) = btn.rect;
-    let cx = x + w / 2.0;
-    let cy = y + h * 0.42;
-    const BW: f64 = 22.0;
-    const BH: f64 = 15.0;
-    let (bx, by) = (cx - BW / 2.0, cy - BH / 2.0);
-    if filled {
-        fill_rounded(buf, img_w, img_h, (bx, by, BW, BH), 4.0, color);
-    } else {
-        stroke_rounded(buf, img_w, img_h, (bx, by, BW, BH), 4.0, 2.5, color);
-    }
-}
-
 fn is_pressed(set: &[u8], i: usize) -> bool { set.iter().any(|&s| s as usize == i) }
 
 fn render_main(pressed: &[u8]) -> Vec<u32> {
@@ -848,31 +797,6 @@ fn render_main(pressed: &[u8]) -> Vec<u32> {
 
     buf
 }
-
-fn render_dpad(pressed: &[u8]) -> Vec<u32> {
-    let (w, h) = DPAD_SIZE;
-    let mut buf = vec![0u32; (w * h) as usize];
-
-    fill_rounded(&mut buf, w, h, (0.0, 0.0, w as f64, h as f64), PANEL_RADIUS, DPAD_PANEL_BG);
-
-    for (i, cell) in dpad_cells().iter().enumerate() {
-        let is_p = is_pressed(pressed, i);
-        fill_rounded(&mut buf, w, h, cell.rect, BTN_RADIUS, if is_p { DPAD_PRESSED } else { DPAD_BTN_FILL });
-        if !is_p {
-            stroke_rounded(&mut buf, w, h, cell.rect, BTN_RADIUS, 1.2, 0x402DD4BF);
-        }
-        let col = if is_p { DPAD_ICON_DARK } else { ICON_WHITE };
-        if cell.dir == 9 {
-            draw_center_btn(&mut buf, w, h, cell, is_p, col);
-        } else {
-            let (x, y, cw, ch) = cell.rect;
-            draw_arrow(&mut buf, w, h, x + cw / 2.0, y + ch * 0.42, cell.dir, 32.0, col);
-        }
-    }
-
-    buf
-}
-
 
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().collect()
@@ -914,26 +838,6 @@ unsafe fn draw_labels_black(hdc: HDC, labels: &[(f64, f64, f64, f64, &str)], fon
 
 fn main_labels() -> Vec<(f64, f64, f64, f64, &'static str)> {
     buttons().iter().map(|b| (b.rect.0, b.rect.1, b.rect.2, b.rect.3, b.label)).collect()
-}
-
-fn dpad_labels() -> Vec<(f64, f64, f64, f64, &'static str)> {
-    let planning = DPAD_PLANNING.load(Ordering::SeqCst) == 1;
-    dpad_cells()
-        .iter()
-        .map(|c| {
-            (
-                c.rect.0,
-                c.rect.1,
-                c.rect.2,
-                c.rect.3,
-                if c.dir == 9 {
-                    if planning { "Drop" } else { "Grab" }
-                } else {
-                    ""
-                },
-            )
-        })
-        .collect()
 }
 
 pub(crate) unsafe fn blit(hwnd: HWND, w: i32, h: i32, shapes: Vec<u32>, labels: &[(f64, f64, f64, f64, &str)], label_colors: &[u32], font_px: i32, center: bool) -> Result<()> {
@@ -1024,28 +928,14 @@ pub fn repaint(hwnd: HWND) -> Result<()> {
         if cursor_move_armed() {
             pressed.push(buttons().iter().position(|b| b.action == "cursor-move").unwrap() as u8);
         }
+        if drag_armed() {
+            pressed.push(buttons().iter().position(|b| b.action == "drag").unwrap() as u8);
+        }
         let labels = main_labels();
         let colors: Vec<u32> = (0..labels.len())
             .map(|k| if is_pressed(&pressed, k) { ICON_DARK } else { ICON_WHITE })
             .collect();
         blit(hwnd, OVERLAY_SIZE.0, OVERLAY_SIZE.1, render_main(&pressed), &labels, &colors, 15, false)
-    }
-}
-
-pub fn repaint_dpad(hwnd: HWND) -> Result<()> {
-    unsafe {
-        let mut pressed = Vec::new();
-        if DPAD_PLANNING.load(Ordering::SeqCst) == 1 {
-            pressed.push(4);
-        }
-        if DPAD_HELD.load(Ordering::SeqCst) != 255 {
-            pressed.push(DPAD_HELD.load(Ordering::SeqCst));
-        }
-        let labels = dpad_labels();
-        let colors: Vec<u32> = (0..labels.len())
-            .map(|k| if is_pressed(&pressed, k) { DPAD_ICON_DARK } else { ICON_WHITE })
-            .collect();
-        blit(hwnd, DPAD_SIZE.0, DPAD_SIZE.1, render_dpad(&pressed), &labels, &colors, 15, false)
     }
 }
 
@@ -1082,7 +972,7 @@ pub fn repaint_move(hwnd: HWND) -> Result<()> {
 
 fn kill_all_timers(hwnd: HWND) {
     unsafe {
-        for id in [HOLD_TIMER_ID, REPEAT_TIMER_ID, FLASH_TIMER_ID, RESTORE_TIMER_ID, ACTION_CLOSE_TIMER_ID, MOVE_HOLD_TIMER_ID] {
+        for id in [FLASH_TIMER_ID, RESTORE_TIMER_ID, ACTION_CLOSE_TIMER_ID, MOVE_HOLD_TIMER_ID] {
             let _ = KillTimer(Some(hwnd), id as usize);
         }
     }
@@ -1107,14 +997,14 @@ fn kill_idle_timer() {
 }
 
 fn close_app(hwnd: HWND) {
+    clear_pending_action();
     unsafe {
-        PENDING_ACTION.store(255, Ordering::SeqCst);
         disarm_cursor_move();
+        disarm_drag();
         kill_all_timers(hwnd);
         hide_anchor();
         let _ = DestroyWindow(hwnd);
         MAIN_HWNDA.store(0, Ordering::SeqCst);
-        DPAD_HWNDA.store(0, Ordering::SeqCst);
         MOVE_HWNDA.store(0, Ordering::SeqCst);
         VISIBLE_HWND.store(0, Ordering::SeqCst);
         PostQuitMessage(0);
@@ -1133,16 +1023,20 @@ pub fn is_visible() -> bool {
 }
 
 pub fn outside_tap(x: i32, y: i32) {
-    if cursor_move_armed() {
+    if drag_armed() {
+        execute_drag(x, y);
+    } else if cursor_move_armed() {
         execute_cursor_move(x, y);
     }
     dismiss_all("outside click");
 }
 
 pub fn dismiss_all(reason: &str) {
+    clear_pending_action();
     unsafe {
         finish_move_hold_if_active();
         disarm_cursor_move();
+        disarm_drag();
         let vh = HWND(VISIBLE_HWND.load(Ordering::SeqCst) as *mut core::ffi::c_void);
         if !vh.is_invalid() {
             kill_all_timers(vh);
@@ -1154,7 +1048,6 @@ pub fn dismiss_all(reason: &str) {
             let _ = DestroyWindow(mh);
         }
         MAIN_HWNDA.store(0, Ordering::SeqCst);
-        DPAD_HWNDA.store(0, Ordering::SeqCst);
         MOVE_HWNDA.store(0, Ordering::SeqCst);
         VISIBLE_HWND.store(0, Ordering::SeqCst);
     }
@@ -1166,30 +1059,11 @@ pub fn dismiss_all(reason: &str) {
 }
 
 fn restart_main(mh: HWND) {
+    clear_pending_action();
     unsafe {
         ShowWindow(mh, SW_SHOW);
     }
     set_visible(mh);
-}
-
-fn close_dpad(dh: HWND) {
-    DPAD_PENDING_DROP.store(0, Ordering::SeqCst);
-    if DPAD_PLANNING.load(Ordering::SeqCst) == 1 {
-        *DRAG_PATH.lock().unwrap() = Vec::new();
-        DPAD_PLANNING.store(0, Ordering::SeqCst);
-        let (px, py) = anchor();
-        move_anchor(px, py);
-        println!("dpad: planning cancelled on close — no mouse events");
-    }
-    unsafe {
-        kill_all_timers(dh);
-        let _ = DestroyWindow(dh);
-        DPAD_HWNDA.store(0, Ordering::SeqCst);
-        let mh = HWND(MAIN_HWNDA.load(Ordering::SeqCst) as *mut core::ffi::c_void);
-        if !mh.is_invalid() {
-            restart_main(mh);
-        }
-    }
 }
 
 fn close_move(mv: HWND) {
@@ -1209,9 +1083,6 @@ fn close_move(mv: HWND) {
 unsafe extern "system" fn main_wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     match msg {
         WM_LBUTTONDOWN => {
-            if now_ms() < REPLAY_GUARD_UNTIL.load(Ordering::SeqCst) {
-                return LRESULT(0);
-            }
             let lp = lparam.0;
             let p = POINT {
                 x: (lp & 0xFFFF) as i16 as i32,
@@ -1233,6 +1104,18 @@ unsafe extern "system" fn main_wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lp
                     }
                     let _ = repaint(hwnd);
                     LRESULT(0)
+                } else if action == "drag" {
+                    let on = !drag_armed();
+                    set_drag_move(on);
+                    println!("drag: {}", if on { "armed" } else { "off" });
+                    PENDING_ACTION.store(255, Ordering::SeqCst);
+                    FLASH.store(255, Ordering::SeqCst);
+                    unsafe {
+                        let _ = KillTimer(Some(hwnd), ACTION_CLOSE_TIMER_ID as usize);
+                        let _ = KillTimer(Some(hwnd), FLASH_TIMER_ID as usize);
+                    }
+                    let _ = repaint(hwnd);
+                    LRESULT(0)
                 } else {
                     FLASH.store(i as u8, Ordering::SeqCst);
                     unsafe {
@@ -1240,34 +1123,14 @@ unsafe extern "system" fn main_wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lp
                         let _ = KillTimer(Some(hwnd), FLASH_TIMER_ID as usize);
                         let _ = SetTimer(Some(hwnd), FLASH_TIMER_ID as usize, FLASH_MS, None);
                     }
-                    if action == "drag" {
-                        let _ = repaint(hwnd);
-                        let (px, py) = anchor();
-                        let (dx, dy) = position_for_size(px, py, DPAD_SIZE);
-                        MAIN_HWNDA.store(hwnd.0 as isize, Ordering::SeqCst);
-                        PENDING_ACTION.store(255, Ordering::SeqCst);
-                        disarm_cursor_move();
-                        kill_all_timers(hwnd);
-                        ShowWindow(hwnd, SW_HIDE);
-                        match create_dpad(dx, dy) {
-                            Ok(dh) => {
-                                if repaint_dpad(dh).is_ok() {
-                                    DPAD_HWNDA.store(dh.0 as isize, Ordering::SeqCst);
-                                    ShowWindow(dh, SW_SHOW);
-                                    set_visible(dh);
-                                } else {
-                                    restart_main(hwnd);
-                                }
-                            }
-                            Err(_) => restart_main(hwnd),
-                        }
-                    } else if action == "move" {
+                    if action == "move" {
                         let _ = repaint(hwnd);
                         let (px, py) = anchor();
                         let (dx, dy) = position_for_size(px, py, MOVE_SIZE);
                         MAIN_HWNDA.store(hwnd.0 as isize, Ordering::SeqCst);
                         PENDING_ACTION.store(255, Ordering::SeqCst);
                         disarm_cursor_move();
+                        disarm_drag();
                         kill_all_timers(hwnd);
                         let _ = ShowWindow(hwnd, SW_HIDE);
                         match create_move(dx, dy) {
@@ -1326,81 +1189,6 @@ unsafe extern "system" fn main_wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lp
                 FLASH.store(255, Ordering::SeqCst);
                 let _ = repaint(hwnd);
             }
-            LRESULT(0)
-        }
-        WM_ERASEBKGND => LRESULT(1),
-        _ => DefWindowProcW(hwnd, msg, wparam, lparam),
-    }
-}
-
-unsafe extern "system" fn dpad_wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-    match msg {
-        WM_LBUTTONDOWN => {
-            if now_ms() < REPLAY_GUARD_UNTIL.load(Ordering::SeqCst) {
-                return LRESULT(0);
-            }
-            let lp = lparam.0;
-            let p = POINT {
-                x: (lp & 0xFFFF) as i16 as i32,
-                y: ((lp >> 16) & 0xFFFF) as i16 as i32,
-            };
-            if let Some(i) = dpad_hit_test(p) {
-                reset_idle_timer();
-                DPAD_HELD.store(i as u8, Ordering::SeqCst);
-                if dpad_cells()[i].dir == 9 && DPAD_PLANNING.load(Ordering::SeqCst) == 1 {
-                    DPAD_PENDING_DROP.store(1, Ordering::SeqCst);
-                    let _ = SetTimer(Some(hwnd), FLASH_TIMER_ID as usize, FLASH_MS, None);
-                } else {
-                    perform_dpad_action(hwnd, i);
-                    if dpad_cells()[i].dir != 9 {
-                        SetTimer(Some(hwnd), HOLD_TIMER_ID as usize, HOLD_FIRST_MS, None);
-                    }
-                }
-                let _ = repaint_dpad(hwnd);
-            }
-            LRESULT(0)
-        }
-        WM_LBUTTONUP => {
-            if DPAD_HELD.load(Ordering::SeqCst) != 255 {
-                DPAD_HELD.store(255, Ordering::SeqCst);
-                let _ = KillTimer(Some(hwnd), HOLD_TIMER_ID as usize);
-                let _ = KillTimer(Some(hwnd), REPEAT_TIMER_ID as usize);
-                let _ = repaint_dpad(hwnd);
-            }
-            let _ = KillTimer(Some(hwnd), FLASH_TIMER_ID as usize);
-            if DPAD_PENDING_DROP.swap(0, Ordering::SeqCst) == 1 {
-                perform_dpad_action(hwnd, 4);
-                let _ = repaint_dpad(hwnd);
-            }
-            LRESULT(0)
-        }
-        WM_TIMER => {
-            let id = wparam.0 as u32;
-            match id {
-                HOLD_TIMER_ID | REPEAT_TIMER_ID => {
-                    let held = DPAD_HELD.load(Ordering::SeqCst);
-                    if held != 255 {
-                        perform_dpad_action(hwnd, held as usize);
-                        SetTimer(Some(hwnd), REPEAT_TIMER_ID as usize, REPEAT_MS, None);
-                    }
-                    LRESULT(0)
-                }
-                FLASH_TIMER_ID => {
-                    if DPAD_PENDING_DROP.swap(0, Ordering::SeqCst) == 1 {
-                        perform_dpad_action(hwnd, 4);
-                        let _ = repaint_dpad(hwnd);
-                    }
-                    LRESULT(0)
-                }
-                ACTION_CLOSE_TIMER_ID => {
-                    dismiss_all("action done");
-                    LRESULT(0)
-                }
-                _ => DefWindowProcW(hwnd, msg, wparam, lparam),
-            }
-        }
-        WM_KEYDOWN if wparam.0 as u16 == VK_ESCAPE.0 => {
-            close_dpad(hwnd);
             LRESULT(0)
         }
         WM_ERASEBKGND => LRESULT(1),
@@ -1637,36 +1425,6 @@ pub fn hide_anchor() {
     }
 }
 
-pub fn create_dpad(x: i32, y: i32) -> Result<HWND> {
-    unsafe {
-        let hinst = GetModuleHandleW(None)?.into();
-
-        let mut wc = WNDCLASSEXW::default();
-        wc.cbSize = std::mem::size_of::<WNDCLASSEXW>() as u32;
-        wc.lpszClassName = w!("TapKeyDpad");
-        wc.style = CS_HREDRAW | CS_VREDRAW;
-        wc.lpfnWndProc = Some(dpad_wnd_proc);
-        wc.hInstance = hinst;
-        wc.hCursor = LoadCursorW(None, IDC_ARROW).unwrap_or_default();
-        RegisterClassExW(&mut wc);
-
-        CreateWindowExW(
-            WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
-            w!("TapKeyDpad"),
-            w!("TapKey D-pad"),
-            WS_POPUP,
-            x,
-            y,
-            DPAD_SIZE.0,
-            DPAD_SIZE.1,
-            None,
-            None,
-            Some(hinst),
-            None,
-        )
-    }
-}
-
 pub fn create_move(x: i32, y: i32) -> Result<HWND> {
     unsafe {
         let hinst = GetModuleHandleW(None)?.into();
@@ -1731,5 +1489,25 @@ mod tests {
         assert_eq!(move_hit_test(p(61, 109)), None);
         assert_eq!(move_hit_test(p(8, 61)), None);
         assert_eq!(move_hit_test(p(223, 223)), None);
+    }
+
+    #[test]
+    fn drag_path_segment_walks_from_anchor_to_tap_point() {
+        let path = path_segment(0, 0, 20, 0);
+        assert_eq!(path[0], (0, 0));
+        assert_eq!(*path.last().unwrap(), (20, 0));
+        assert!(path.len() >= 2);
+
+        let path = path_segment(0, 0, 0, 0);
+        assert_eq!(path, vec![(0, 0), (0, 0)]);
+
+        let path = path_segment(0, 0, 0, 45);
+        assert_eq!(path[0], (0, 0));
+        assert_eq!(*path.last().unwrap(), (0, 45));
+        for pair in path.windows(2) {
+            let dx = pair[1].0 - pair[0].0;
+            let dy = pair[1].1 - pair[0].1;
+            assert!((dx as f64).hypot(dy as f64) <= DRAG_STEP_PX as f64 + 1.0);
+        }
     }
 }

@@ -138,7 +138,7 @@ panel **224×318**.
 |---|---|---|
 | row 1 left | Cursor (cursor glyph) | arm the cursor-move toggle; outside tap swallows the click, moves the cursor there, toggles off, closes the panel |
 | row 1 right | RClick (mouse) | right-click at P |
-| row 2 left | Drag (4-way arrow) | switch to the D-pad layer (§5.3) |
+| row 2 left | Drag (4-way arrow) | toggle drag mode (§5.3) — arm, then one outside tap drags from the anchor to the tap point |
 | row 2 right | Scr Up (chevron) | wheel **+240** at P (2 notches) |
 | row 3 left | Move (move-edge glyph) | switch to the Move layer (§5.6) — park the cursor at the tapped monitor's edge, hold, restore |
 | row 3 right | Scr Dn (chevron) | wheel **−240** at P (2 notches) |
@@ -160,9 +160,10 @@ panel **224×318**.
   wheel event at the return point instead of P. The edge-move hold likewise restores
   the cursor to the tap point after the dwell (one-shot timer). Other actions leave
   the cursor at P / the path end.
-- **One-shot auto-close.** Right-click and drag-Drop close the
-  panel **250 ms after completion** (after the 150 ms cursor return — closing kills
-  all timers, so the return must fire first). Scroll keeps the panel open
+- **One-shot auto-close.** Right-click closes the panel
+  **250 ms after completion** (after the 150 ms cursor return — closing kills
+  all timers, so the return must fire first). Drag closes the panel immediately
+  on the outside tap that executes the replay. Scroll keeps the panel open
   (repeatable). A new button tap cancels a pending auto-close (right-click → quick
   scroll keeps the panel).
 - **Wheel encoding rule:** `MOUSEINPUT.mouseData` is `u32` — a negative delta must be
@@ -187,61 +188,30 @@ Purple/lavender, accent **#C4B5FD**:
 
 **Auto-close summary:** global idle timer (default 8 s, layer-independent, reset by
 any button tap on any layer) + outside-click dismiss + one-shot action completion.
-Esc: main panel = quit app, D-pad/Move = return to main. The anchor dot hides with the
+Esc: main panel = quit app, Move = return to main. The anchor dot hides with the
 overlay and reappears at P on the next open.
 
-### 5.3 D-pad drag layer
+### 5.3 Drag toggle
 
-The Drag button replaces the main panel with a 3×3 D-pad (**326×326**, same 90 px
-cells) in a deliberately different tone (teal) so the layer switch reads at a glance.
+The Drag button toggles a drag mode on the main panel — no separate layer. The panel stays put and the Drag button shows pressed while armed.
 
-```
-┌─────────┬─────────┬─────────┐
-│   ↖     │    ↑    │   ↗    │
-├─────────┼─────────┼─────────┤
-│    ←    │ ● Grab  │    →   │
-├─────────┼─────────┼─────────┤
-│   ↙     │    ↓    │   ↘    │
-└─────────┴─────────┴─────────┘
-```
-
-- **Plan-then-replay:** center tap #1 (**Grab**) starts planning at P — *zero mouse
-  events while planning*. The 8 direction cells extend the recorded path by
-  ±`DRAG_STEP_PX` (20 px); the anchor dot follows the planned point. Center tap #2
-  (**Drop**) ends planning and replays the path as one `SendInput` burst, then the
-  overlay auto-closes.
-- **Drop executes on button-up** (same release-interference reason as main-panel
-  actions): the replay moves the cursor to P, and a tap release delivered mid-replay
-  would cancel the drag before it starts. Flash timer as LUP-miss fallback.
-- **Replay = all absolute-coordinate SendInput** (`MOUSEEVENTF_MOVE | ABSOLUTE |
-  VIRTUALDESK`, normalized 0..65535 over the virtual screen): MOVE+DOWN at the first
-  point, MOVE per point (15 ms apart), MOVE+UP at the last. **Never mix in
-  `SetCursorPos`** — those moves bypass the input stream (invisible to
-  `WH_MOUSE_LL`, delivered without `MK_LBUTTON` while the queued DOWN is still
-  pending), so the target never sees a held-button drag.
-- **Placement: every layer is positioned relative to P** (offset ≥24 px, flip near
-  edges, clamp to P's monitor work area). Centering the larger D-pad on the main
-  panel would cover P, and the replay's LEFTDOWN would land on the overlay itself.
-- **Replay guard:** ignore the overlay's own mouse input for 120 ms **after the
-  blocking replay ends** — injected clicks dispatch only once the handler returns,
-  so a deadline set *before* a long replay is already expired at dispatch time.
-- **Hold auto-repeat:** direction cells repeat after 400 ms, then every 90 ms
-  (long drags). The center is a tap toggle — no repeat.
-- **Esc while planning is safe:** nothing was ever pressed; the path is simply
-  dropped and the main panel returns.
+- **Arm:** pressing the Drag button sets the toggle and repaints the panel with the Drag button pressed. The panel stays open. While armed, the hook swallows outside taps (down and up) so the target never sees a half-drag.
+- **Execute:** the outside tap is intercepted by the hook, and the anchor P is walked to the tapped point — replayed as one `SendInput` burst — then the drag toggle is disarmed and the overlay closes.
+- Replay = all absolute-coordinate SendInput (`MOUSEEVENTF_MOVE | ABSOLUTE | VIRTUALDESK`, normalized 0..65535 over the virtual screen): MOVE+DOWN at the first point, MOVE per point (15 ms apart), MOVE+UP at the last. **Never mix in `SetCursorPos`** — those moves bypass the input stream (invisible to `WH_MOUSE_LL`, delivered without `MK_LBUTTON` while the queued DOWN is still pending), so the target never sees a held-button drag.
+- **Path generation:** straight line from the anchor P to the tap point, stepped at `DRAG_STEP_PX` (20 px); the anchor dot stays at P (no planning, no following).
+- **Esc while armed** quits the app (main panel), same as any armed toggle.
 
 ### 5.4 Anchor dot
 
 A separate click-through topmost window (`WS_EX_TRANSPARENT`, class `TapKeyAnchor`):
 lavender `#A78BFA`, diameter 20 px (configurable), ~90% alpha. Created with the main
-panel and visible in every overlay mode; follows the planned point while planning,
-parks back at P on release, hides whenever the overlay closes.
+panel and visible on the main panel; stays at P, hides whenever the overlay closes.
 
 ### 5.5 Layout as data (planned)
 
 The grid is describable as data — geometry `{cols, rows, padding, gap}` plus a slot
 list `[{pos, kind, icon, label, ...}]` with `kind` = `action` | `empty` | `dir`
-(dx/dy) | `center-toggle`. Built-in profiles: main 2×3, D-pad 3×3, Move 2×2. A future
+(dx/dy). Built-in profiles: main 2×3, Move 2×2. A future
 custom-slot editor would modify the slot array; render/tap logic only branches on
 `kind`.
 

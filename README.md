@@ -41,16 +41,15 @@ A 2×3 overlay at the double-tap point:
 |---|---|
 | **Cursor** | tap to arm the cursor-move toggle — then tap anywhere to swallow the click and move the cursor there (panel closes) |
 | **RClick** | right-click (context menu) |
-| **Drag** | opens a D-pad: plan a path with direction taps, then replay it as a real drag |
+| **Drag** | tap to arm the drag toggle — then tap anywhere to swallow the click and drag from the anchor to the tap point (panel closes) |
 | **Scr Up / Scr Dn** | wheel scroll (2 notches per tap); the panel stays open for repeat taps |
 | **Move** | opens the Move layer — park the cursor at the tapped monitor's edge for a dwell, then restore |
 
 - **Single taps are never delayed or swallowed.** Only the second tap of a same-point
   double-tap is consumed; a false trigger is just a popup you dismiss with one
   outside click.
-- **Drag without steady hands:** the D-pad plans the path first (zero mouse events
-  while planning), then replays it as one smooth drag — move icons, select text,
-  drag windows.
+- **Drag without steady hands:** tap to arm drag mode, then tap the target — the
+  cursor walks from the anchor to that point as one smooth drag.
 - **Screen-edge move:** the Move layer parks the cursor at the tapped monitor's edge
   for a short hold — games pan while it sits at the edge, then it restores.
 - **Semi-transparent lavender panel** that stays readable over the stream, with
@@ -66,7 +65,7 @@ A 2×3 overlay at the double-tap point:
 
 Double-tap a spot → the overlay appears → tap a button. Recorded live on Windows:
 
-| Right-click | Scroll up / down | Drag (plan → replay) |
+| Right-click | Scroll up / down | Drag (anchor → tap) |
 |---|---|---|
 | ![Right-click demo](docs/assets/demos/rclick.gif) | ![Scroll demo](docs/assets/demos/scroll.gif) | ![Drag demo](docs/assets/demos/drag.gif) |
 
@@ -116,7 +115,7 @@ overflow — drag it out for one-tap access.
 
 **Usage:** double-tap the same spot → overlay appears → tap a button. Tap outside
 the panel (or wait 8 s) to dismiss. Tray tap → settings. `Esc` on the main panel
-quits; `Esc` on the D-pad or the Move layer returns to the main panel.
+quits; `Esc` on the Move layer returns to the main panel.
 
 ## Configuration
 
@@ -156,7 +155,7 @@ design — nothing is ever swallowed except the trigger tap itself.
 
 | Path | What |
 |---|---|
-| `src/tapkey` | the app (Rust + windows-rs): hook, overlay, D-pad, tray, settings, portable config |
+| `src/tapkey` | the app (Rust + windows-rs): hook, overlay, tray, settings, portable config |
 | `src/taplogger` | observe-only tap measurement tool used to produce the tap-signature data |
 | `src/TapKey.PoC` | legacy C#/WinForms proof of concept, kept as a minimal hook reference |
 | `docs` | design notes, measured tap data, project page (`index.html`) |

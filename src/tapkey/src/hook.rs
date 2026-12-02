@@ -81,7 +81,7 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
                         );
                     }
                 }
-                if crate::overlay::cursor_move_armed() {
+                if crate::overlay::cursor_move_armed() || crate::overlay::drag_armed() {
                     OUTSIDE_PENDING.store(true, Ordering::SeqCst);
                     return LRESULT(1);
                 }
