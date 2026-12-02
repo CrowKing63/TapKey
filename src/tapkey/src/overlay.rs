@@ -1,3 +1,4 @@
+use crate::log;
 
 use std::sync::atomic::{AtomicI32, AtomicIsize, AtomicU32, AtomicU8, Ordering};
 
@@ -20,7 +21,7 @@ const FLASH_MS: u32 = 250;
 const RESTORE_MS: u32 = 150;
 const ACTION_CLOSE_MS: u32 = 250;
 const DRAG_STEP_PX: i32 = 20;
-const REPLAY_STEP_MS: u64 = 15;
+const REPLAY_STEP_MS: u64 = 20;
 
 fn anchor_size() -> i32 { crate::config::anchor_dot_px() }
 const ANCHOR_DOT: u32 = 0xFA8BA7;
@@ -154,7 +155,8 @@ fn mouse_send(dx: i32, dy: i32, flags: MOUSE_EVENT_FLAGS) {
     input.Anonymous.mi.dwFlags = flags;
     input.Anonymous.mi.dwExtraInfo = crate::hook::EXTRA_MARKER as usize;
     unsafe {
-        let _ = SendInput(&mut [input], core::mem::size_of::<INPUT>() as i32);
+        let r = SendInput(&mut [input], core::mem::size_of::<INPUT>() as i32);
+        if r != 1 { log!("mouse_send_abs: FAIL ret={} err={}", r, GetLastError().0); }
     }
 }
 
@@ -166,7 +168,7 @@ fn wheel_send(delta: i16) {
     input.Anonymous.mi.dwExtraInfo = crate::hook::EXTRA_MARKER as usize;
     unsafe {
         let r = SendInput(&mut [input], core::mem::size_of::<INPUT>() as i32);
-        println!("wheel_send: delta={} ret={} err={}", delta, r, GetLastError().0);
+        log!("wheel_send: delta={} ret={} err={}", delta, r, GetLastError().0);
     }
 }
 
@@ -193,7 +195,7 @@ fn do_restore() {
     let x = RESTORE_X.load(Ordering::SeqCst);
     let y = RESTORE_Y.load(Ordering::SeqCst);
     unsafe { let _ = SetCursorPos(x, y); }
-    println!("cursor restored to ({x},{y})");
+    log!("cursor restored to ({x},{y})");
 }
 
 fn schedule_action_close(hwnd: HWND) {
@@ -213,6 +215,8 @@ fn set_cursor_move(on: bool) {
 
 fn disarm_cursor_move() {
     CURSOR_MOVE.store(0, Ordering::SeqCst);
+    let h = HWND(MAIN_HWNDA.load(Ordering::SeqCst) as *mut core::ffi::c_void);
+    set_click_through(h, false);
 }
 
 static DRAG_MOVE: AtomicU8 = AtomicU8::new(0);
@@ -227,6 +231,26 @@ fn set_drag_move(on: bool) {
 
 fn disarm_drag() {
     DRAG_MOVE.store(0, Ordering::SeqCst);
+    let h = HWND(MAIN_HWNDA.load(Ordering::SeqCst) as *mut core::ffi::c_void);
+    set_click_through(h, false);
+}
+
+fn set_click_through(hwnd: HWND, on: bool) {
+    if hwnd.is_invalid() {
+        return;
+    }
+    unsafe {
+        let cur = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        let next = if on { cur | WS_EX_TRANSPARENT.0 as isize } else { cur & !(WS_EX_TRANSPARENT.0 as isize) };
+        let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next);
+    }
+}
+
+fn armed() -> bool { cursor_move_armed() || drag_armed() }
+
+fn dim(c: u32, k: f64) -> u32 {
+    let a = ((c >> 24) & 0xFF) as f64 * k;
+    (((a.round() as u32) & 0xFF) << 24) | (c & 0x00FFFFFF)
 }
 
 fn clear_pending_action() {
@@ -238,9 +262,15 @@ fn clear_pending_action() {
 
 pub fn execute_drag(x: i32, y: i32) {
     let (px, py) = anchor();
+    let w0 = unsafe { WindowFromPoint(POINT { x: px, y: py }) };
+    let w1 = unsafe { WindowFromPoint(POINT { x, y }) };
+    log!(
+        "drag: start @ ({px},{py}) hwnd={:?} -> end @ ({x},{y}) hwnd={:?} (overlay={:?})",
+        w0.0 as *mut core::ffi::c_void, w1.0 as *mut core::ffi::c_void, MAIN_HWNDA.load(Ordering::SeqCst) as *mut core::ffi::c_void,
+    );
     let path = path_segment(px, py, x, y);
     replay_drag(&path);
-    println!("drag: replayed {} point(s) from ({px},{py}) to ({x},{y})", path.len());
+    log!("drag: replayed {} point(s) from ({px},{py}) to ({x},{y})", path.len());
 }
 
 fn path_segment(x0: i32, y0: i32, x1: i32, y1: i32) -> Vec<(i32, i32)> {
@@ -264,7 +294,7 @@ fn path_segment(x0: i32, y0: i32, x1: i32, y1: i32) -> Vec<(i32, i32)> {
 
 pub fn execute_cursor_move(x: i32, y: i32) {
     unsafe { let _ = SetCursorPos(x, y); }
-    println!("cursor: moved to ({x},{y})");
+    log!("cursor: moved to ({x},{y})");
 }
 
 fn perform_move_action(hwnd: HWND, dir: u8) {
@@ -280,7 +310,7 @@ fn perform_move_action(hwnd: HWND, dir: u8) {
     let (nx, ny) = norm_virtual(ex, ey);
     mouse_send_abs(nx, ny, MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE);
     MOVE_HOLDING.store(1, Ordering::SeqCst);
-    println!("move: {} -> edge ({ex},{ey}), hold {dwell}ms, restore to ({tx},{ty})", move_dir_name(dir));
+    log!("move: {} -> edge ({ex},{ey}), hold {dwell}ms, restore to ({tx},{ty})", move_dir_name(dir));
 }
 
 fn do_move_restore() {
@@ -294,7 +324,7 @@ fn do_move_restore() {
     }
     let (nx, ny) = norm_virtual(tx, ty);
     mouse_send_abs(nx, ny, MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE);
-    println!("move: restored to ({tx},{ty}) [held at ({},{})]", cp.x, cp.y);
+    log!("move: restored to ({tx},{ty}) [held at ({},{})]", cp.x, cp.y);
 }
 
 fn finish_move_hold_if_active() {
@@ -302,7 +332,7 @@ fn finish_move_hold_if_active() {
         let tx = MOVE_TAP_X.load(Ordering::SeqCst);
         let ty = MOVE_TAP_Y.load(Ordering::SeqCst);
         unsafe { let _ = SetCursorPos(tx, ty); }
-        println!("move: hold interrupted — cursor restored to ({tx},{ty})");
+        log!("move: hold interrupted — cursor restored to ({tx},{ty})");
     }
 }
 
@@ -422,7 +452,7 @@ fn probe_post_click(hwnd: HWND, cx: i32, cy: i32) {
 
 fn probe_finish(ok: bool, note: &str) {
     unsafe { KillTimer(None, PROBE_TIMER_ID as usize); }
-    println!(
+    log!(
         "probe: up-edge {}/{} samples, down-edge {}/{} samples, main restored={} ({note})",
         PROBE_UP_EDGE.load(Ordering::SeqCst),
         PROBE_UP_TOTAL.load(Ordering::SeqCst),
@@ -430,7 +460,7 @@ fn probe_finish(ok: bool, note: &str) {
         PROBE_DN_TOTAL.load(Ordering::SeqCst),
         ok,
     );
-    println!("PROBE {}", if ok { "PASS" } else { "FAIL" });
+    log!("PROBE {}", if ok { "PASS" } else { "FAIL" });
     std::process::exit(if ok { 0 } else { 1 });
 }
 
@@ -446,7 +476,7 @@ fn perform_main_action(hwnd: HWND, action: &str) {
             mouse_send(0, 0, MOUSEEVENTF_RIGHTDOWN);
             std::thread::sleep(std::time::Duration::from_millis(40));
             mouse_send(0, 0, MOUSEEVENTF_RIGHTUP);
-            println!("action: right-click @ ({px},{py})");
+            log!("action: right-click @ ({px},{py})");
             schedule_action_close(hwnd);
             std::thread::spawn(|| {
                 let cls: [u16; 7] = [0x23, 0x33, 0x32, 0x37, 0x36, 0x38, 0];
@@ -456,17 +486,17 @@ fn perform_main_action(hwnd: HWND, action: &str) {
                 for _ in 0..10 {
                     std::thread::sleep(std::time::Duration::from_millis(120));
                     if !unsafe { FindWindowW(cls_w, none_w) }.is_err() {
-                        println!("menu check: context menu appeared");
+                        log!("menu check: context menu appeared");
                         return;
                     }
                 }
-                println!("menu check: NO context menu at anchor");
+                log!("menu check: NO context menu at anchor");
             });
         }
         "scroll-up" | "scroll-down" => {
             let delta = (120 * crate::config::scroll_notches()) as i16;
             wheel_send(if action == "scroll-up" { delta } else { -delta });
-            println!("action: {} @ ({px},{py})", action);
+            log!("action: {} @ ({px},{py})", action);
             schedule_restore(hwnd);
         }
         _ => {}
@@ -486,12 +516,14 @@ fn replay_drag(path: &[(i32, i32)]) {
          ((y - vy) as i64 * 65535 / (vh as i64 - 1)) as i32)
     };
     let (x0, y0) = norm(path[0].0, path[0].1);
+    std::thread::sleep(std::time::Duration::from_millis(REPLAY_STEP_MS));
     mouse_send_abs(x0, y0, MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_LEFTDOWN);
     for &(px, py) in &path[1..] {
         std::thread::sleep(std::time::Duration::from_millis(REPLAY_STEP_MS));
         let (nx, ny) = norm(px, py);
         mouse_send_abs(nx, ny, MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE);
     }
+    std::thread::sleep(std::time::Duration::from_millis(REPLAY_STEP_MS));
     let &(lx, ly) = path.last().unwrap();
     let (nx, ny) = norm(lx, ly);
     mouse_send_abs(nx, ny, MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_LEFTUP);
@@ -505,7 +537,8 @@ fn mouse_send_abs(nx: i32, ny: i32, flags: MOUSE_EVENT_FLAGS) {
     input.Anonymous.mi.dwFlags = flags | MOUSEEVENTF_VIRTUALDESK;
     input.Anonymous.mi.dwExtraInfo = crate::hook::EXTRA_MARKER as usize;
     unsafe {
-        let _ = SendInput(&mut [input], core::mem::size_of::<INPUT>() as i32);
+        let r = SendInput(&mut [input], core::mem::size_of::<INPUT>() as i32);
+        if r != 1 { log!("mouse_send_abs: FAIL ret={} err={} flags=0x{:x}", r, GetLastError().0, flags.0); }
     }
 }
 
@@ -758,19 +791,21 @@ fn draw_move(buf: &mut [u32], img_w: i32, img_h: i32, btn: &Btn, color: u32) {
 
 fn is_pressed(set: &[u8], i: usize) -> bool { set.iter().any(|&s| s as usize == i) }
 
-fn render_main(pressed: &[u8]) -> Vec<u32> {
+fn render_main(pressed: &[u8], is_armed: bool) -> Vec<u32> {
     let (w, h) = OVERLAY_SIZE;
     let mut buf = vec![0u32; (w * h) as usize];
+    let k = if is_armed { 0.05 } else { 1.0 };
+    let k_pressed = if is_armed { 0.2 } else { 1.0 };
 
-    fill_rounded(&mut buf, w, h, (0.0, 0.0, w as f64, h as f64), PANEL_RADIUS, PANEL_BG);
+    fill_rounded(&mut buf, w, h, (0.0, 0.0, w as f64, h as f64), PANEL_RADIUS, dim(PANEL_BG, k));
 
     for (i, btn) in buttons().iter().enumerate() {
         let is_p = is_pressed(pressed, i);
-        fill_rounded(&mut buf, w, h, btn.rect, BTN_RADIUS, if is_p { BTN_PRESSED } else { BTN_FILL });
-        if !is_p {
-            stroke_rounded(&mut buf, w, h, btn.rect, BTN_RADIUS, 1.2, 0x40C4B5FD);
+        fill_rounded(&mut buf, w, h, btn.rect, BTN_RADIUS, if is_p { dim(BTN_PRESSED, k_pressed) } else { dim(BTN_FILL, k) });
+        if !is_p && !is_armed {
+            stroke_rounded(&mut buf, w, h, btn.rect, BTN_RADIUS, 1.2, dim(0x40C4B5FD, k));
         }
-        let col = if is_p { ICON_DARK } else { ICON_WHITE };
+        let col = if is_p { dim(ICON_DARK, k_pressed) } else { dim(ICON_WHITE, k) };
         match btn.icon {
             0 => draw_chevron(&mut buf, w, h, btn, 0, col),
             1 => draw_chevron(&mut buf, w, h, btn, 1, col),
@@ -875,11 +910,7 @@ pub(crate) unsafe fn blit(hwnd: HWND, w: i32, h: i32, shapes: Vec<u32>, labels: 
                 break;
             }
         }
-        let al = ((c >> 24) & 0xFF) as u32;
-        let rr = (((c >> 16) & 0xFF) as u32 * al) / 255;
-        let gg = (((c >> 8) & 0xFF) as u32 * al) / 255;
-        let bb = ((c & 0xFF) as u32 * al) / 255;
-        *dst.add(i) = (al << 24) | (rr << 16) | (gg << 8) | bb;
+        *dst.add(i) = c;
     }
 
     let mut wp = RECT::default();
@@ -919,10 +950,12 @@ pub fn repaint(hwnd: HWND) -> Result<()> {
             pressed.push(buttons().iter().position(|b| b.action == "drag").unwrap() as u8);
         }
         let labels = main_labels();
+        let is_armed = armed();
+        let k = if is_armed { 0.05 } else { 1.0 };
         let colors: Vec<u32> = (0..labels.len())
-            .map(|k| if is_pressed(&pressed, k) { ICON_DARK } else { ICON_WHITE })
+            .map(|k2| if is_pressed(&pressed, k2) { dim(ICON_DARK, k) } else { dim(ICON_WHITE, k) })
             .collect();
-        blit(hwnd, OVERLAY_SIZE.0, OVERLAY_SIZE.1, render_main(&pressed), &labels, &colors, 15, false)
+        blit(hwnd, OVERLAY_SIZE.0, OVERLAY_SIZE.1, render_main(&pressed, is_armed), &labels, &colors, 15, false)
     }
 }
 
@@ -1042,7 +1075,7 @@ pub fn dismiss_all(reason: &str) {
     hide_anchor();
     crate::hook::guard_clear();
     crate::hook::detection_set(true);
-    println!("overlay: {reason} — panel closed, detection resumed");
+    log!("overlay: {reason} — panel closed, detection resumed");
 }
 
 fn restart_main(mh: HWND) {
@@ -1059,7 +1092,7 @@ fn close_move(mv: HWND) {
         kill_all_timers(mv);
         let _ = DestroyWindow(mv);
         MOVE_HWNDA.store(0, Ordering::SeqCst);
-        println!("move: closed — back to main");
+        log!("move: closed — back to main");
         let mh = HWND(MAIN_HWNDA.load(Ordering::SeqCst) as *mut core::ffi::c_void);
         if !mh.is_invalid() {
             restart_main(mh);
@@ -1078,11 +1111,12 @@ unsafe extern "system" fn main_wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lp
             if let Some(i) = hit_test(p) {
                 reset_idle_timer();
                 let action = buttons()[i].action;
-                println!("tap: {} @ ({}, {})", action, p.x, p.y);
+                log!("tap: {} @ ({}, {})", action, p.x, p.y);
                 if action == "cursor-move" {
-                    let on = !cursor_move_armed();
-                    set_cursor_move(on);
-                    println!("cursor-move: {}", if on { "armed" } else { "off" });
+                    set_cursor_move(true);
+                    set_click_through(hwnd, true);
+                    log!("cursor-move: armed (one-shot)");
+                    kill_idle_timer();
                     PENDING_ACTION.store(255, Ordering::SeqCst);
                     FLASH.store(255, Ordering::SeqCst);
                     unsafe {
@@ -1092,9 +1126,10 @@ unsafe extern "system" fn main_wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lp
                     let _ = repaint(hwnd);
                     LRESULT(0)
                 } else if action == "drag" {
-                    let on = !drag_armed();
-                    set_drag_move(on);
-                    println!("drag: {}", if on { "armed" } else { "off" });
+                    set_drag_move(true);
+                    set_click_through(hwnd, true);
+                    log!("drag: armed (one-shot)");
+                    kill_idle_timer();
                     PENDING_ACTION.store(255, Ordering::SeqCst);
                     FLASH.store(255, Ordering::SeqCst);
                     unsafe {
@@ -1172,7 +1207,7 @@ unsafe extern "system" fn main_wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lp
                 perform_main_action(hwnd, buttons()[i].action);
             }
             if FLASH.load(Ordering::SeqCst) != 255 {
-                println!("flash: auto-cleared — no LUP received (capture miss confirmed)");
+                log!("flash: auto-cleared — no LUP received (capture miss confirmed)");
                 FLASH.store(255, Ordering::SeqCst);
                 let _ = repaint(hwnd);
             }
@@ -1198,7 +1233,7 @@ unsafe extern "system" fn move_wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lp
                 MOVE_TAP_X.store(sp.x, Ordering::SeqCst);
                 MOVE_TAP_Y.store(sp.y, Ordering::SeqCst);
                 MOVE_PRESSED.store(i as u8, Ordering::SeqCst);
-                println!("tap: move-{} @ ({}, {})", move_dir_name(move_cells()[i].dir), p.x, p.y);
+                log!("tap: move-{} @ ({}, {})", move_dir_name(move_cells()[i].dir), p.x, p.y);
                 unsafe {
                     let _ = KillTimer(Some(hwnd), FLASH_TIMER_ID as usize);
                     let _ = SetTimer(Some(hwnd), FLASH_TIMER_ID as usize, FLASH_MS, None);
@@ -1497,4 +1532,5 @@ mod tests {
             assert!((dx as f64).hypot(dy as f64) <= DRAG_STEP_PX as f64 + 1.0);
         }
     }
+
 }

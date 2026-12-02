@@ -67,9 +67,7 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
         if wparam.0 == WM_LBUTTONDOWN as usize && s.dwExtraInfo != EXTRA_MARKER as usize {
             if crate::settings::point_in_settings(s.pt.x, s.pt.y) {
                 *LAST.lock().unwrap() = None;
-            } else {
-            let g = GUARD_HWND.load(Ordering::SeqCst);
-            if g != 0 && !point_in(g as *mut core::ffi::c_void, s.pt.x, s.pt.y) {
+            } else if crate::overlay::cursor_move_armed() || crate::overlay::drag_armed() {
                 let h = msg_hwnd();
                 if !h.is_invalid() {
                     unsafe {
@@ -81,16 +79,28 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
                         );
                     }
                 }
-                if crate::overlay::cursor_move_armed() || crate::overlay::drag_armed() {
-                    OUTSIDE_PENDING.store(true, Ordering::SeqCst);
+                OUTSIDE_PENDING.store(true, Ordering::SeqCst);
+                return LRESULT(1);
+            } else {
+                let g = GUARD_HWND.load(Ordering::SeqCst);
+                if g != 0 && !point_in(g as *mut core::ffi::c_void, s.pt.x, s.pt.y) {
+                    let h = msg_hwnd();
+                    if !h.is_invalid() {
+                        unsafe {
+                            let _ = PostMessageW(
+                                None,
+                                WM_TAPKEY_OUTSIDE,
+                                WPARAM(s.pt.x as usize),
+                                LPARAM(s.pt.y as isize),
+                            );
+                        }
+                    }
+                } else if DETECTION_ON.load(Ordering::Acquire)
+                    && crate::config::detection_enabled()
+                    && on_tap_down(s.pt.x, s.pt.y) == TapVerdict::Swallow
+                {
                     return LRESULT(1);
                 }
-            } else if DETECTION_ON.load(Ordering::Acquire)
-                && crate::config::detection_enabled()
-                && on_tap_down(s.pt.x, s.pt.y) == TapVerdict::Swallow
-            {
-                return LRESULT(1);
-            }
             }
         }
     }
