@@ -2,8 +2,8 @@
 
 TapKey is a PC-side Windows utility for touch-only Moonlight streaming. A same-point
 double-tap opens a small button overlay at the cursor position; the buttons execute
-right-click, wheel scroll, drag and cursor-move at that point. Single taps pass
-through untouched.
+right-click, wheel scroll, drag, screen-edge move and cursor-move at that point.
+Single taps pass through untouched.
 
 This document describes the architecture and the technical decisions behind it.
 Measured input data: [`tap-signature.md`](tap-signature.md).
@@ -94,8 +94,8 @@ scale for both WinForms positioning and `SetCursorPos`.)
   feedback loop (see tap-signature.md §6).
 - **Trade-off:** on trigger, t1 lands as a single click on the target (harmless, e.g.
   file selection). A false trigger is just a spurious popup — one outside click
-  dismisses it. Opening files uses the overlay's **DblClk** button (§5.1), since a
-  fast double-tap is now the trigger itself.
+  dismisses it. Fast double-taps are the trigger itself, so a file-open double-click
+  is consumed by the panel — there is no double-click button anymore.
 - **Window rationale:** measured natural double-taps fall in 223–257 ms; deliberate
   re-taps start at ≥328 ms. 250 ms sits inside the band. Runtime-adjustable 20–1000 ms.
 - **WH_MOUSE_LL swallow rule:** return **nonzero** (`LRESULT(1)`) to block an event;
@@ -113,7 +113,9 @@ scale for both WinForms positioning and `SetCursorPos`.)
   `SendInput`, no file I/O. A slow callback gets the hook removed by Windows.
 - **Outside-click dismiss:** while a layer is visible, any click outside its rect
   posts `WM_TAPKEY_OUTSIDE` → close everything and resume detection. The click
-  itself passes through to whatever is underneath.
+  passes through to whatever is underneath — **unless the cursor-move toggle is
+  armed**, in which case it is swallowed, the cursor moves to that point, the toggle
+  disarms and the panel closes.
 
 ## 5. Overlay UI
 
@@ -138,24 +140,26 @@ panel **224×318**.
 | row 1 right | RClick (mouse) | right-click at P |
 | row 2 left | Drag (4-way arrow) | switch to the D-pad layer (§5.3) |
 | row 2 right | Scr Up (chevron) | wheel **+240** at P (2 notches) |
-| row 3 left | DblClk (two rings) | proper double-click at P — the file-open path |
+| row 3 left | Move (move-edge glyph) | switch to the Move layer (§5.6) — park the cursor at the tapped monitor's edge, hold, restore |
 | row 3 right | Scr Dn (chevron) | wheel **−240** at P (2 notches) |
 
-- **All actions execute at anchor P** (the double-tap point), not at the button tap
-  position: `SetCursorPos(P)` before injection.
+- **Panel actions execute at anchor P** (the double-tap point), not at the button tap
+  position: `SetCursorPos(P)` before injection. The screen-edge Move layer is the
+  exception — it parks the cursor at the monitor edge.
 - **Cursor-moving actions run on WM_LBUTTONUP, not DOWN.** Moonlight delivers each
   tap's release at the *current* cursor position; executing on DOWN would move the
   cursor to P first, so the release lands on the target — dismissing a context menu
-  that just opened, or straying into the app. Right-click / scroll / double-click
+  that just opened, or straying into the app. Right-click / scroll
   are therefore deferred to button-up (a 250 ms flash timer is the LUP-miss
-  fallback). The cursor-move toggle arms on WM_LBUTTONDOWN (it is a toggle, not
-  a one-shot action).
-- **Cursor return — scroll only.** Scroll executes at P, then the cursor returns to
-  the button tap point: capture `GetCursorPos` just before `SetCursorPos(P)`, return
-  via a **150 ms one-shot timer**. The delay is mandatory — injected events dispatch
-  only after the handler returns, so an immediate return would land the queued wheel
-  event at the return point instead of P. Other actions leave the cursor at P / the
-  path end.
+  fallback). The Move layer's press is likewise deferred to button-up. The
+  cursor-move toggle arms on WM_LBUTTONDOWN (it is a toggle, not a one-shot action).
+- **Cursor return — scroll and edge-move.** Scroll executes at P, then the cursor
+  returns to the button tap point: capture `GetCursorPos` just before `SetCursorPos(P)`,
+  return via a **150 ms one-shot timer**. The delay is mandatory — injected events
+  dispatch only after the handler returns, so an immediate return would land the queued
+  wheel event at the return point instead of P. The edge-move hold likewise restores
+  the cursor to the tap point after the dwell (one-shot timer). Other actions leave
+  the cursor at P / the path end.
 - **One-shot auto-close.** Right-click and drag-Drop close the
   panel **250 ms after completion** (after the 150 ms cursor return — closing kills
   all timers, so the return must fire first). Scroll keeps the panel open
@@ -169,9 +173,6 @@ panel **224×318**.
   direction-mapping error. Verify direction with a probe window logging
   `WM_MOUSEWHEEL` wParam, not screenshots — at the top of a document, scroll-down
   also makes content move up on screen.
-- **Double-click button:** two ~30 ms presses with a ~50 ms inter-click gap — well
-  inside the double-click time, so Windows merges them into one
-  `WM_LBUTTONDBLCLK`. Marker-tagged so the hook skips them.
 
 ### 5.2 Theme
 
@@ -186,7 +187,7 @@ Purple/lavender, accent **#C4B5FD**:
 
 **Auto-close summary:** global idle timer (default 8 s, layer-independent, reset by
 any button tap on any layer) + outside-click dismiss + one-shot action completion.
-Esc: main panel = quit app, D-pad = return to main. The anchor dot hides with the
+Esc: main panel = quit app, D-pad/Move = return to main. The anchor dot hides with the
 overlay and reappears at P on the next open.
 
 ### 5.3 D-pad drag layer
@@ -240,9 +241,29 @@ parks back at P on release, hides whenever the overlay closes.
 
 The grid is describable as data — geometry `{cols, rows, padding, gap}` plus a slot
 list `[{pos, kind, icon, label, ...}]` with `kind` = `action` | `empty` | `dir`
-(dx/dy) | `center-toggle`. Built-in profiles: main 2×3, D-pad 3×3. A future
+(dx/dy) | `center-toggle`. Built-in profiles: main 2×3, D-pad 3×3, Move 2×2. A future
 custom-slot editor would modify the slot array; render/tap logic only branches on
 `kind`.
+
+### 5.6 Screen-edge Move layer
+
+The Move button (row 3 left) swaps the main panel for a 2×2 grid — **224×224**, 90 px
+cells, same PAD_X/PAD_Y/GAP and lavender theme — positioned relative to P like every
+layer. Each cell is a direction (up/down/left/right).
+
+Press-then-release (or the 250 ms flash fallback) → `perform_move_action`:
+
+- Capture the tap point (screen coords), compute the edge point of the monitor
+  containing it — top/bottom edge at the monitor center x, left/right edge at the
+  monitor center y.
+- `SetCursorPos` + absolute-input-stream move (both kinds of tracking) so polling
+  games and message/raw-input apps both see the move. Dwell for `move_hold_ms`
+  (default 150 ms, 50–1000), then restore the cursor to the tap point after the
+  dwell (one-shot timer; polling + input stream).
+- Repeatable, no auto-close (like scroll). Esc → back to the main panel; any close
+  path restores the cursor if the hold is mid-dwell (`finish_move_hold_if_active`).
+- On entering the Move layer the cursor-move toggle is disarmed (an armed toggle
+  would swallow the edge-move clicks).
 
 ## 6. Settings, tray, portable config
 
@@ -259,6 +280,8 @@ values stay live in memory + one warning at exit.
 | `tap_radius_px` | 0 | 0–20 | same-point radius (0 = exact match; raise to 2 if jitter appears) |
 | `overlay_idle_ms` | 8000 | 1000–60000 | idle auto-close |
 | `anchor_dot_px` | 20 | 4–100 | anchor dot diameter |
+| `move_hold_ms` | 150 | 50–1000 | edge-move hold dwell |
+| `scroll_notches` | 2 | 1–10 | wheel notches per tap |
 | `detection_enabled` | true | — | global pause switch |
 
 ### 6.2 Runtime apply (atomic)
@@ -272,7 +295,7 @@ a global pause, separate from the overlay-open detection suspend.
 Same owner-draw lavender pipeline as the overlay (design unity), but **opaque** —
 it is a reading surface. 360×388, screen-centered, 19 px semibold labels.
 
-- Rows: **Double-tap** (±10 steppers), **Tap radius** (±1), **Idle close** (±500).
+- Rows: **Double-tap** (±10), **Tap radius** (±1), **Idle close** (±500), **Move hold** (±25), **Scroll** (±1).
 - **Pause / Resume detection** toggle (lavender fill while paused), **Close**, **Quit**.
 - **Auto-save:** every change applies via atomics AND persists to `tapkey.toml`
   immediately — no save button. Failed write → "Save failed" status + exit warning;
@@ -338,10 +361,11 @@ crossbar arm is a detached tap dot; paused = gray squircle + pause bars. Master:
   With NULL and no `WM_SETCURSOR` handler, nobody sets the cursor over the client
   area — whatever cursor was last set sticks (a busy cursor picked up at the action
   target lingers over the overlay). Click-through windows are exempt.
-- **Stateful actions must release on every close path.** A cursor-move arm that
-  outlives its panel would swallow the next outside tap for the wrong flow; one
-  disarm helper is called from idle close, outside-click dismiss, settings
-  open/quit, layer switch and app exit.
+- **Stateful actions must release on every close path.** A cursor-move arm would
+  swallow the next outside tap for the wrong flow, and a cursor parked mid-dwell
+  at the edge would leak; the disarm helper plus the edge-move restore helper are
+  called from idle close, outside-click dismiss, settings open/quit, layer switch
+  and app exit.
 - **Every window-creation path must arm its timers** (idle etc.) — not just the
   layer-switch paths.
 - **Timer ordering:** cursor return (150 ms) must fire before action auto-close

@@ -43,7 +43,7 @@ A 2×3 overlay at the double-tap point:
 | **RClick** | right-click (context menu) |
 | **Drag** | opens a D-pad: plan a path with direction taps, then replay it as a real drag |
 | **Scr Up / Scr Dn** | wheel scroll (2 notches per tap); the panel stays open for repeat taps |
-| **DblClk** | proper double-click — open files, since a fast double-tap is the overlay trigger |
+| **Move** | opens the Move layer — park the cursor at the tapped monitor's edge for a dwell, then restore |
 
 - **Single taps are never delayed or swallowed.** Only the second tap of a same-point
   double-tap is consumed; a false trigger is just a popup you dismiss with one
@@ -51,10 +51,13 @@ A 2×3 overlay at the double-tap point:
 - **Drag without steady hands:** the D-pad plans the path first (zero mouse events
   while planning), then replays it as one smooth drag — move icons, select text,
   drag windows.
+- **Screen-edge move:** the Move layer parks the cursor at the tapped monitor's edge
+  for a short hold — games pan while it sits at the edge, then it restores.
 - **Semi-transparent lavender panel** that stays readable over the stream, with
   large touch targets and bold icons.
 - **Tray-resident, portable:** one exe + `tapkey.toml` next to it. Tap the tray icon
-  to open settings — trigger window, tap radius, idle close, pause/resume, quit.
+  to open settings — trigger window, tap radius, idle close, edge-move hold,
+  scroll, pause/resume, quit.
   Changes apply instantly and auto-save; the folder carries its settings.
 - **Multi-monitor aware:** overlays stay on the tapped monitor; drag replay spans
   the whole virtual desktop.
@@ -77,7 +80,8 @@ touch → Moonlight → Windows mouse events
             TapKey (WH_MOUSE_LL hook)
               ├─ tap 1 → passes through
               └─ tap 2, same point ≤250 ms → swallowed → overlay opens at that point
-overlay button tap → SetCursorPos(anchor) + SendInput → action lands where you double-tapped
+overlay button tap → SetCursorPos + SendInput → the action lands where you
+      double-tapped (screen-edge Move parks at the monitor edge; Cursor lands where you tap)
 ```
 
 The overlay is a raw Win32 layered window (Rust + [windows-rs](https://github.com/microsoft/windows-rs),
@@ -112,7 +116,7 @@ overflow — drag it out for one-tap access.
 
 **Usage:** double-tap the same spot → overlay appears → tap a button. Tap outside
 the panel (or wait 8 s) to dismiss. Tray tap → settings. `Esc` on the main panel
-quits; `Esc` on the D-pad returns.
+quits; `Esc` on the D-pad or the Move layer returns to the main panel.
 
 ## Configuration
 
@@ -123,6 +127,8 @@ double_tap_window_ms = 250   # t1→t2 trigger window (20–1000)
 tap_radius_px = 0            # same-point radius (0–20; 0 = exact match)
 overlay_idle_ms = 8000       # idle auto-close (1000–60000)
 anchor_dot_px = 20           # anchor dot diameter (4–100)
+move_hold_ms = 150           # edge-move hold dwell (50–1000)
+scroll_notches = 2           # wheel notches per tap (1–10)
 detection_enabled = true     # global pause switch
 ```
 
@@ -139,6 +145,8 @@ design — nothing is ever swallowed except the trigger tap itself.
 - **Timing overlap:** no window value perfectly separates intended double-taps from
   natural re-taps; the pass-through model keeps the cost of a miss at "a popup
   appeared".
+- **Double-click is the trigger itself** — the fast double-tap is swallowed and opens the
+  panel, so files can no longer be opened through it.
 - Multi-monitor support is implemented; real dual-display / mixed-DPI verification
   is still pending.
 - The low-level hook receives no events inside Windows Sandbox / VMs — test on real

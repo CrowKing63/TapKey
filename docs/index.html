@@ -222,7 +222,7 @@
       <div class="step">
         <span class="n">3</span>
         <h3>Tap an action</h3>
-        <p>Right-click, scroll, drag or cursor-move — executed exactly where you double-tapped.</p>
+        <p>Right-click, scroll, drag, edge-move or cursor-move — anchored exactly where you double-tapped.</p>
       </div>
     </div>
   </section>
@@ -250,8 +250,8 @@
             Scr Up
           </div>
           <div class="key">
-            <svg viewBox="0 0 24 24"><circle cx="9.5" cy="12" r="6"/><circle cx="14.5" cy="12" r="6"/></svg>
-            DblClk
+            <svg viewBox="0 0 24 24"><rect x="8.5" y="8.5" width="7" height="7" rx="1.5"/><path d="M12 7V4M10.75 5.25L12 3.5l1.25 1.75M12 17v3M10.75 18.75L12 20.5l1.25-1.75M7 12H4M5.25 10.75L3.5 12l1.75 1.25M17 12h3M18.75 10.75L20.5 12l-1.75 1.25"/></svg>
+            Move
           </div>
           <div class="key">
             <svg viewBox="0 0 24 24"><path d="M5 9.5l7 7 7-7"/></svg>
@@ -266,6 +266,7 @@
           <li><strong>Scroll</strong> keeps the panel open for repeat taps and returns the cursor afterwards.</li>
           <li><strong>One-shot actions</strong> (right-click, drag) close the panel automatically when done.</li>
           <li><strong>Drag</strong> opens a teal D-pad: plan a path with direction taps, drop it, and it replays as a real held-button drag.</li>
+          <li><strong>Move</strong> parks the cursor at the tapped monitor's edge for a short hold, then it restores — games pan while it sits at the edge.</li>
           <li>Tap outside the panel — or just wait — and it disappears.</li>
         </ul>
       </div>

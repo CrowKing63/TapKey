@@ -176,8 +176,6 @@ fn move_dir_name(d: u8) -> &'static str {
     }
 }
 
-/// Set the anchor P — the double-tap point; the dot follows it and all actions
-/// execute from here. Falls back to screen center until first set.
 pub fn set_anchor(x: i32, y: i32) {
     ANCHOR_X.store(x, Ordering::SeqCst);
     ANCHOR_Y.store(y, Ordering::SeqCst);
@@ -198,18 +196,17 @@ fn mouse_send(dx: i32, dy: i32, flags: MOUSE_EVENT_FLAGS) {
     input.Anonymous.mi.dx = dx;
     input.Anonymous.mi.dy = dy;
     input.Anonymous.mi.dwFlags = flags;
-    input.Anonymous.mi.dwExtraInfo = crate::hook::EXTRA_MARKER as usize; // mark self-injection so the hook skips it
+    input.Anonymous.mi.dwExtraInfo = crate::hook::EXTRA_MARKER as usize;
     unsafe {
         let _ = SendInput(&mut [input], core::mem::size_of::<INPUT>() as i32);
     }
 }
 
-/// Wheel event at the current cursor position (config::scroll_notches() notches per tap, sign per direction).
 fn wheel_send(delta: i16) {
     let mut input = INPUT::default();
     input.r#type = INPUT_MOUSE;
     input.Anonymous.mi.dwFlags = MOUSEEVENTF_WHEEL;
-    input.Anonymous.mi.mouseData = (delta as i32) as u32; // sign-extend: -120 = 0xFFFFFF88 (not 0x0000FF88 → +32767)
+    input.Anonymous.mi.mouseData = (delta as i32) as u32;
     input.Anonymous.mi.dwExtraInfo = crate::hook::EXTRA_MARKER as usize;
     unsafe {
         let r = SendInput(&mut [input], core::mem::size_of::<INPUT>() as i32);
@@ -219,11 +216,6 @@ fn wheel_send(delta: i16) {
 
 static CURSOR_MOVE: AtomicU8 = AtomicU8::new(0);
 
-// Cursor return (scroll only): scroll executes
-// at anchor P, then the cursor goes back to where the user tapped the button. Captured
-// just before SetCursorPos(P); the return is timer-delayed because injected events
-// dispatch only after the handler returns — an immediate SetCursorPos back would land
-// the queued wheel event at the return point instead of P.
 static RESTORE_X: AtomicI32 = AtomicI32::new(0);
 static RESTORE_Y: AtomicI32 = AtomicI32::new(0);
 
@@ -248,9 +240,6 @@ fn do_restore() {
     println!("cursor restored to ({x},{y})");
 }
 
-/// One-shot actions (right-click / drag) auto-close the panel
-/// when done — only repeatable actions (scroll up/down) keep it open. A new button tap
-/// cancels a pending auto-close.
 fn schedule_action_close(hwnd: HWND) {
     unsafe {
         let _ = KillTimer(Some(hwnd), ACTION_CLOSE_TIMER_ID as usize);
@@ -275,35 +264,29 @@ pub fn execute_cursor_move(x: i32, y: i32) {
     println!("cursor: moved to ({x},{y})");
 }
 
-/// Move-layer action: pulse the cursor to the edge of the tapped monitor in `dir`, hold it
-/// there for the configured dwell (edge-panning games pan while the cursor sits at the edge),
-/// then restore the cursor to the tap point. Repeatable — no auto-close (like scroll).
 fn perform_move_action(hwnd: HWND, dir: u8) {
-    let tx = MOVE_TAP_X.load(Ordering::SeqCst); // from LBUTTONDOWN lparam — Moonlight may still be moving the physical cursor
+    let tx = MOVE_TAP_X.load(Ordering::SeqCst);
     let ty = MOVE_TAP_Y.load(Ordering::SeqCst);
     let (ex, ey) = edge_point(dir, tx, ty);
     let dwell = crate::config::move_hold_ms();
     unsafe {
-        let _ = KillTimer(Some(hwnd), MOVE_HOLD_TIMER_ID as usize); // rapid taps restart the dwell
-        let _ = SetCursorPos(ex, ey); // immediate — polling games see the edge during the hold
+        let _ = KillTimer(Some(hwnd), MOVE_HOLD_TIMER_ID as usize);
+        let _ = SetCursorPos(ex, ey);
         let _ = SetTimer(Some(hwnd), MOVE_HOLD_TIMER_ID as usize, dwell, None);
     }
-    // Input-stream move for message/raw-input tracking: dispatches after this handler returns,
-    // when the cursor is already at the edge (positionally a no-op, event still delivered).
     let (nx, ny) = norm_virtual(ex, ey);
     mouse_send_abs(nx, ny, MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE);
     MOVE_HOLDING.store(1, Ordering::SeqCst);
     println!("move: {} -> edge ({ex},{ey}), hold {dwell}ms, restore to ({tx},{ty})", move_dir_name(dir));
 }
 
-/// Restore after the dwell: back to the tap point (polling) + input-stream move (message tracking).
 fn do_move_restore() {
     MOVE_HOLDING.store(0, Ordering::SeqCst);
     let tx = MOVE_TAP_X.load(Ordering::SeqCst);
     let ty = MOVE_TAP_Y.load(Ordering::SeqCst);
     let mut cp = POINT::default();
     unsafe {
-        let _ = GetCursorPos(&mut cp); // self-check: where the cursor actually sat during the hold
+        let _ = GetCursorPos(&mut cp);
         let _ = SetCursorPos(tx, ty);
     }
     let (nx, ny) = norm_virtual(tx, ty);
@@ -311,8 +294,6 @@ fn do_move_restore() {
     println!("move: restored to ({tx},{ty}) [held at ({},{})]", cp.x, cp.y);
 }
 
-/// If a pulse is mid-hold (cursor parked at the screen edge), bring it back now — safety path
-/// for every close/dismiss route so closing never leaves the cursor stranded at the edge.
 fn finish_move_hold_if_active() {
     if MOVE_HOLDING.swap(0, Ordering::SeqCst) == 1 {
         let tx = MOVE_TAP_X.load(Ordering::SeqCst);
@@ -322,21 +303,16 @@ fn finish_move_hold_if_active() {
     }
 }
 
-// ---------- Self-test probe (`--probe-move`) ----------
-// Drives the Move layer end-to-end from inside the process (posted messages, no external
-// input) so it can be verified on machines where synthetic SendInput is unreliable:
-// main panel -> Move button -> up pulse -> down pulse -> Esc -> back to main.
-static PROBE_STEP: AtomicU8 = AtomicU8::new(0); // 1 wait for move layer, 2 sample up-hold, 3 sample down-hold, 4 verify return
-static PROBE_MAIN: AtomicIsize = AtomicIsize::new(0); // main panel hwnd (probe-owned)
-static PROBE_TICKS: AtomicU32 = AtomicU32::new(0); // ticks within the current phase
-static PROBE_TOP: AtomicI32 = AtomicI32::new(0); // primary monitor top/bottom — edge bands
+static PROBE_STEP: AtomicU8 = AtomicU8::new(0);
+static PROBE_MAIN: AtomicIsize = AtomicIsize::new(0);
+static PROBE_TICKS: AtomicU32 = AtomicU32::new(0);
+static PROBE_TOP: AtomicI32 = AtomicI32::new(0);
 static PROBE_BOT: AtomicI32 = AtomicI32::new(0);
-static PROBE_UP_EDGE: AtomicU32 = AtomicU32::new(0); // cursor samples inside the top-edge band
+static PROBE_UP_EDGE: AtomicU32 = AtomicU32::new(0);
 static PROBE_UP_TOTAL: AtomicU32 = AtomicU32::new(0);
 static PROBE_DN_EDGE: AtomicU32 = AtomicU32::new(0);
 static PROBE_DN_TOTAL: AtomicU32 = AtomicU32::new(0);
 
-/// Arm the probe: post a click on the main panel's Move button and start the tick timer.
 pub fn probe_arm(msg_hwnd: HWND, main_hwnd: HWND) {
     unsafe {
         let (l, t, _r, b) = primary_monitor_rect();

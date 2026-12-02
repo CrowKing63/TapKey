@@ -184,7 +184,6 @@ fn fmt_line(e: &hooklog::Ev, idx: u32, t0: u64, unix_start_ms: u64) -> String {
     )
 }
 
-/// Compact panel line (fits 480px @14px Consolas); the file keeps the full fmt_line.
 fn fmt_line_panel(e: &hooklog::Ev, idx: u32, t0: u64) -> String {
     let ms = e.t - t0;
     let clock = format!("{}:{:02}", ms / 60_000, (ms / 1000) % 60);
