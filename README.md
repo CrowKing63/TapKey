@@ -39,7 +39,7 @@ A 2×3 overlay at the double-tap point:
 
 | Button | Action |
 |---|---|
-| **Hold2s** | press & hold the left button for 2 seconds |
+| **Cursor** | tap to arm the cursor-move toggle — then tap anywhere to swallow the click and move the cursor there (panel closes) |
 | **RClick** | right-click (context menu) |
 | **Drag** | opens a D-pad: plan a path with direction taps, then replay it as a real drag |
 | **Scr Up / Scr Dn** | wheel scroll (2 notches per tap); the panel stays open for repeat taps |

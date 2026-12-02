@@ -21,6 +21,7 @@ struct LastTap { t: u64, x: i32, y: i32 }
 static DETECTION_ON: AtomicBool = AtomicBool::new(true);
 static LAST: Mutex<Option<LastTap>> = Mutex::new(None);
 static PENDING_UPS: AtomicU8 = AtomicU8::new(0);
+static OUTSIDE_PENDING: AtomicBool = AtomicBool::new(false);
 static HOLD_DOWN_AT: AtomicU64 = AtomicU64::new(0);
 static MSG_HWND: AtomicIsize = AtomicIsize::new(0);
 static GUARD_HWND: AtomicIsize = AtomicIsize::new(0);
@@ -59,6 +60,9 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
             if on_tap_up(s.pt.x, s.pt.y) == TapVerdict::Swallow {
                 return LRESULT(1);
             }
+            if OUTSIDE_PENDING.swap(false, Ordering::SeqCst) {
+                return LRESULT(1);
+            }
         }
         if wparam.0 == WM_LBUTTONDOWN as usize && s.dwExtraInfo != EXTRA_MARKER as usize {
             if crate::settings::point_in_settings(s.pt.x, s.pt.y) {
@@ -68,7 +72,18 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
             if g != 0 && !point_in(g as *mut core::ffi::c_void, s.pt.x, s.pt.y) {
                 let h = msg_hwnd();
                 if !h.is_invalid() {
-                    unsafe { let _ = PostMessageW(None, WM_TAPKEY_OUTSIDE, WPARAM(0), LPARAM(0)); }
+                    unsafe {
+                        let _ = PostMessageW(
+                            None,
+                            WM_TAPKEY_OUTSIDE,
+                            WPARAM(s.pt.x as usize),
+                            LPARAM(s.pt.y as isize),
+                        );
+                    }
+                }
+                if crate::overlay::cursor_move_armed() {
+                    OUTSIDE_PENDING.store(true, Ordering::SeqCst);
+                    return LRESULT(1);
                 }
             } else if DETECTION_ON.load(Ordering::Acquire)
                 && crate::config::detection_enabled()

@@ -63,7 +63,7 @@ fn main() -> Result<()> {
         if m == hook::WM_TAPKEY_OPEN {
             let _ = open_overlay(msg.wParam.0 as i32, msg.lParam.0 as i32);
         } else if m == hook::WM_TAPKEY_OUTSIDE {
-            overlay::dismiss_all("outside click");
+            overlay::outside_tap(msg.wParam.0 as i32, msg.lParam.0 as i32);
         } else if m == WM_TIMER && msg.hwnd == msg_hwnd && msg.wParam.0 == overlay::IDLE_TIMER_ID as usize {
             overlay::dismiss_all("idle");
         } else if m == WM_TIMER && msg.hwnd == msg_hwnd && msg.wParam.0 == overlay::PROBE_TIMER_ID as usize {

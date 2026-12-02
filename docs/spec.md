@@ -2,7 +2,7 @@
 
 TapKey is a PC-side Windows utility for touch-only Moonlight streaming. A same-point
 double-tap opens a small button overlay at the cursor position; the buttons execute
-right-click, wheel scroll, drag, hold and double-click at that point. Single taps pass
+right-click, wheel scroll, drag and cursor-move at that point. Single taps pass
 through untouched.
 
 This document describes the architecture and the technical decisions behind it.
@@ -134,7 +134,7 @@ panel **224×318**.
 
 | Slot | Button | Action |
 |---|---|---|
-| row 1 left | Hold2s (clock) | left-down at P → hold 2 s → left-up |
+| row 1 left | Cursor (cursor glyph) | arm the cursor-move toggle; outside tap swallows the click, moves the cursor there, toggles off, closes the panel |
 | row 1 right | RClick (mouse) | right-click at P |
 | row 2 left | Drag (4-way arrow) | switch to the D-pad layer (§5.3) |
 | row 2 right | Scr Up (chevron) | wheel **+240** at P (2 notches) |
@@ -148,14 +148,15 @@ panel **224×318**.
   cursor to P first, so the release lands on the target — dismissing a context menu
   that just opened, or straying into the app. Right-click / scroll / double-click
   are therefore deferred to button-up (a 250 ms flash timer is the LUP-miss
-  fallback). Hold-2s is the exception: the press must start immediately.
+  fallback). The cursor-move toggle arms on WM_LBUTTONDOWN (it is a toggle, not
+  a one-shot action).
 - **Cursor return — scroll only.** Scroll executes at P, then the cursor returns to
   the button tap point: capture `GetCursorPos` just before `SetCursorPos(P)`, return
   via a **150 ms one-shot timer**. The delay is mandatory — injected events dispatch
   only after the handler returns, so an immediate return would land the queued wheel
   event at the return point instead of P. Other actions leave the cursor at P / the
   path end.
-- **One-shot auto-close.** Right-click, double-click, hold-2s and drag-Drop close the
+- **One-shot auto-close.** Right-click and drag-Drop close the
   panel **250 ms after completion** (after the 150 ms cursor return — closing kills
   all timers, so the return must fire first). Scroll keeps the panel open
   (repeatable). A new button tap cancels a pending auto-close (right-click → quick
@@ -337,9 +338,10 @@ crossbar arm is a detached tap dot; paused = gray squircle + pause bars. Master:
   With NULL and no `WM_SETCURSOR` handler, nobody sets the cursor over the client
   area — whatever cursor was last set sticks (a busy cursor picked up at the action
   target lingers over the overlay). Click-through windows are exempt.
-- **Stateful actions must release on every close path.** A hold-2s left-down that
-  outlives its panel leaves the button stuck; one release helper is called from
-  idle close, outside-click dismiss, settings open/quit, layer switch and app exit.
+- **Stateful actions must release on every close path.** A cursor-move arm that
+  outlives its panel would swallow the next outside tap for the wrong flow; one
+  disarm helper is called from idle close, outside-click dismiss, settings
+  open/quit, layer switch and app exit.
 - **Every window-creation path must arm its timers** (idle etc.) — not just the
   layer-switch paths.
 - **Timer ordering:** cursor return (150 ms) must fire before action auto-close

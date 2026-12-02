@@ -15,7 +15,6 @@ pub const MOVE_SIZE: (i32, i32) = (224, 224);
 pub const IDLE_TIMER_ID: u32 = 2;
 pub const HOLD_TIMER_ID: u32 = 3;
 pub const REPEAT_TIMER_ID: u32 = 4;
-pub const HOLD2S_TIMER_ID: u32 = 5;
 pub const FLASH_TIMER_ID: u32 = 6;
 pub const RESTORE_TIMER_ID: u32 = 7;
 pub const ACTION_CLOSE_TIMER_ID: u32 = 8;
@@ -23,7 +22,6 @@ pub const MOVE_HOLD_TIMER_ID: u32 = 9;
 pub const PROBE_TIMER_ID: u32 = 10;
 const HOLD_FIRST_MS: u32 = 400;
 const REPEAT_MS: u32 = 90;
-const HOLD2S_MS: u32 = 2000;
 const FLASH_MS: u32 = 250;
 const RESTORE_MS: u32 = 150;
 const ACTION_CLOSE_MS: u32 = 250;
@@ -51,7 +49,7 @@ struct Btn {
 fn buttons() -> [Btn; 6] {
     let bs = (OVERLAY_SIZE.0 as f64 - 2.0 * PAD_X - GAP) / 2.0;
     [
-        Btn { rect: (PAD_X, PAD_Y, bs, bs), label: "Hold2s", action: "hold-2s", icon: 3 },
+        Btn { rect: (PAD_X, PAD_Y, bs, bs), label: "Cursor", action: "cursor-move", icon: 8 },
         Btn { rect: (PAD_X + bs + GAP, PAD_Y, bs, bs), label: "RClick", action: "right-click", icon: 2 },
         Btn { rect: (PAD_X, PAD_Y + bs + GAP, bs, bs), label: "Drag", action: "drag", icon: 5 },
         Btn { rect: (PAD_X + bs + GAP, PAD_Y + bs + GAP, bs, bs), label: "Scr Up", action: "scroll-up", icon: 0 },
@@ -219,7 +217,7 @@ fn wheel_send(delta: i16) {
     }
 }
 
-static HOLDING: AtomicU8 = AtomicU8::new(0); // main 'hold-2s' left button currently down
+static CURSOR_MOVE: AtomicU8 = AtomicU8::new(0);
 
 // Cursor return (scroll only): scroll executes
 // at anchor P, then the cursor goes back to where the user tapped the button. Captured
@@ -250,7 +248,7 @@ fn do_restore() {
     println!("cursor restored to ({x},{y})");
 }
 
-/// One-shot actions (right-click / double-click / hold-2s / drag) auto-close the panel
+/// One-shot actions (right-click / drag) auto-close the panel
 /// when done — only repeatable actions (scroll up/down) keep it open. A new button tap
 /// cancels a pending auto-close.
 fn schedule_action_close(hwnd: HWND) {
@@ -260,13 +258,21 @@ fn schedule_action_close(hwnd: HWND) {
     }
 }
 
-/// Release the hold-2s left button if it is still down — safety path for every
-/// close/dismiss route so a panel closing mid-hold never leaves the cursor stuck.
-fn release_hold_if_active() {
-    if HOLDING.swap(0, Ordering::SeqCst) == 1 {
-        mouse_send(0, 0, MOUSEEVENTF_LEFTUP);
-        println!("hold-2s: released early (panel closed)");
-    }
+pub fn cursor_move_armed() -> bool {
+    CURSOR_MOVE.load(Ordering::SeqCst) == 1
+}
+
+fn set_cursor_move(on: bool) {
+    CURSOR_MOVE.store(on as u8, Ordering::SeqCst);
+}
+
+fn disarm_cursor_move() {
+    CURSOR_MOVE.store(0, Ordering::SeqCst);
+}
+
+pub fn execute_cursor_move(x: i32, y: i32) {
+    unsafe { let _ = SetCursorPos(x, y); }
+    println!("cursor: moved to ({x},{y})");
 }
 
 /// Move-layer action: pulse the cursor to the edge of the tapped monitor in `dir`, hold it
@@ -483,18 +489,6 @@ fn perform_main_action(hwnd: HWND, action: &str) {
             wheel_send(if action == "scroll-up" { delta } else { -delta });
             println!("action: {} @ ({px},{py})", action);
             schedule_restore(hwnd);
-        }
-        "hold-2s" => {
-            if HOLDING.load(Ordering::SeqCst) == 1 {
-                println!("action: hold-2s ignored — already holding");
-                return;
-            }
-            mouse_send(0, 0, MOUSEEVENTF_LEFTDOWN);
-            HOLDING.store(1, Ordering::SeqCst);
-            unsafe {
-                let _ = SetTimer(Some(hwnd), HOLD2S_TIMER_ID as usize, HOLD2S_MS, None);
-            }
-            println!("action: hold-2s — left-down @ ({px},{py}), up in {HOLD2S_MS}ms");
         }
         _ => {}
     }
@@ -782,15 +776,25 @@ fn draw_mouse(buf: &mut [u32], img_w: i32, img_h: i32, btn: &Btn, color: u32) {
     stroke_seg(buf, img_w, img_h, bx + S, cy - MH * 0.18, bx + MW - S, cy - MH * 0.18, S, color);
 }
 
-fn draw_clock(buf: &mut [u32], img_w: i32, img_h: i32, btn: &Btn, color: u32) {
+fn draw_cursor(buf: &mut [u32], img_w: i32, img_h: i32, btn: &Btn, color: u32) {
     let (x, y, w, h) = btn.rect;
     let cx = x + w / 2.0;
     let cy = y + h * 0.42;
-    const R: f64 = 10.5;
     const S: f64 = 2.5;
-
-    draw_ring(buf, img_w, img_h, cx, cy, R, S, color);
-    stroke_seg(buf, img_w, img_h, cx, cy, cx, cy - R * 0.72, S, color);
+    let tip = (cx - 8.5, cy - 10.0);
+    let pts = [
+        tip,
+        (cx - 8.5, cy + 6.0),
+        (cx - 3.5, cy + 2.5),
+        (cx, cy + 9.0),
+        (cx + 2.5, cy + 6.5),
+        (cx - 0.5, cy + 3.5),
+        (cx + 8.5, cy + 3.5),
+        tip,
+    ];
+    for i in 0..pts.len().saturating_sub(1) {
+        stroke_seg(buf, img_w, img_h, pts[i].0, pts[i].1, pts[i + 1].0, pts[i + 1].1, S, color);
+    }
 }
 
 fn draw_arrow(buf: &mut [u32], img_w: i32, img_h: i32, cx: f64, cy: f64, dir: u8, len: f64, color: u32) {
@@ -859,9 +863,9 @@ fn render_main(pressed: &[u8]) -> Vec<u32> {
             0 => draw_chevron(&mut buf, w, h, btn, 0, col),
             1 => draw_chevron(&mut buf, w, h, btn, 1, col),
             2 => draw_mouse(&mut buf, w, h, btn, col),
-            3 => draw_clock(&mut buf, w, h, btn, col),
             5 => draw_move(&mut buf, w, h, btn, col),
             7 => draw_move_edge(&mut buf, w, h, btn, col),
+            8 => draw_cursor(&mut buf, w, h, btn, col),
             _ => {}
         }
     }
@@ -1041,6 +1045,9 @@ pub fn repaint(hwnd: HWND) -> Result<()> {
         if FLASH.load(Ordering::SeqCst) != 255 {
             pressed.push(FLASH.load(Ordering::SeqCst));
         }
+        if cursor_move_armed() {
+            pressed.push(buttons().iter().position(|b| b.action == "cursor-move").unwrap() as u8);
+        }
         let labels = main_labels();
         let colors: Vec<u32> = (0..labels.len())
             .map(|k| if is_pressed(&pressed, k) { ICON_DARK } else { ICON_WHITE })
@@ -1099,7 +1106,7 @@ pub fn repaint_move(hwnd: HWND) -> Result<()> {
 
 fn kill_all_timers(hwnd: HWND) {
     unsafe {
-        for id in [HOLD_TIMER_ID, REPEAT_TIMER_ID, HOLD2S_TIMER_ID, FLASH_TIMER_ID, RESTORE_TIMER_ID, ACTION_CLOSE_TIMER_ID, MOVE_HOLD_TIMER_ID] {
+        for id in [HOLD_TIMER_ID, REPEAT_TIMER_ID, FLASH_TIMER_ID, RESTORE_TIMER_ID, ACTION_CLOSE_TIMER_ID, MOVE_HOLD_TIMER_ID] {
             let _ = KillTimer(Some(hwnd), id as usize);
         }
     }
@@ -1125,8 +1132,8 @@ fn kill_idle_timer() {
 
 fn close_app(hwnd: HWND) {
     unsafe {
-        release_hold_if_active();
         PENDING_ACTION.store(255, Ordering::SeqCst);
+        disarm_cursor_move();
         kill_all_timers(hwnd);
         hide_anchor();
         let _ = DestroyWindow(hwnd);
@@ -1149,10 +1156,17 @@ pub fn is_visible() -> bool {
     VISIBLE_HWND.load(Ordering::SeqCst) != 0
 }
 
+pub fn outside_tap(x: i32, y: i32) {
+    if cursor_move_armed() {
+        execute_cursor_move(x, y);
+    }
+    dismiss_all("outside click");
+}
+
 pub fn dismiss_all(reason: &str) {
     unsafe {
-        release_hold_if_active();
         finish_move_hold_if_active();
+        disarm_cursor_move();
         let vh = HWND(VISIBLE_HWND.load(Ordering::SeqCst) as *mut core::ffi::c_void);
         if !vh.is_invalid() {
             kill_all_timers(vh);
@@ -1229,63 +1243,74 @@ unsafe extern "system" fn main_wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lp
             };
             if let Some(i) = hit_test(p) {
                 reset_idle_timer();
-                FLASH.store(i as u8, Ordering::SeqCst);
-                unsafe {
-                    let _ = KillTimer(Some(hwnd), ACTION_CLOSE_TIMER_ID as usize);
-                    let _ = KillTimer(Some(hwnd), FLASH_TIMER_ID as usize);
-                    let _ = SetTimer(Some(hwnd), FLASH_TIMER_ID as usize, FLASH_MS, None);
-                }
                 let action = buttons()[i].action;
                 println!("tap: {} @ ({}, {})", action, p.x, p.y);
-                if action == "drag" {
-                    let _ = repaint(hwnd);
-                    let (px, py) = anchor();
-                    let (dx, dy) = position_for_size(px, py, DPAD_SIZE);
-                    MAIN_HWNDA.store(hwnd.0 as isize, Ordering::SeqCst);
+                if action == "cursor-move" {
+                    let on = !cursor_move_armed();
+                    set_cursor_move(on);
+                    println!("cursor-move: {}", if on { "armed" } else { "off" });
                     PENDING_ACTION.store(255, Ordering::SeqCst);
-                    release_hold_if_active();
-                    kill_all_timers(hwnd);
-                    ShowWindow(hwnd, SW_HIDE);
-                    match create_dpad(dx, dy) {
-                        Ok(dh) => {
-                            if repaint_dpad(dh).is_ok() {
-                                DPAD_HWNDA.store(dh.0 as isize, Ordering::SeqCst);
-                                ShowWindow(dh, SW_SHOW);
-                                set_visible(dh);
-                            } else {
-                                restart_main(hwnd);
-                            }
-                        }
-                        Err(_) => restart_main(hwnd),
+                    FLASH.store(255, Ordering::SeqCst);
+                    unsafe {
+                        let _ = KillTimer(Some(hwnd), ACTION_CLOSE_TIMER_ID as usize);
+                        let _ = KillTimer(Some(hwnd), FLASH_TIMER_ID as usize);
                     }
-                } else if action == "move" {
                     let _ = repaint(hwnd);
-                    let (px, py) = anchor();
-                    let (dx, dy) = position_for_size(px, py, MOVE_SIZE);
-                    MAIN_HWNDA.store(hwnd.0 as isize, Ordering::SeqCst);
-                    PENDING_ACTION.store(255, Ordering::SeqCst);
-                    release_hold_if_active();
-                    kill_all_timers(hwnd);
-                    let _ = ShowWindow(hwnd, SW_HIDE);
-                    match create_move(dx, dy) {
-                        Ok(mv) => {
-                            if repaint_move(mv).is_ok() {
-                                MOVE_HWNDA.store(mv.0 as isize, Ordering::SeqCst);
-                                let _ = ShowWindow(mv, SW_SHOW);
-                                set_visible(mv);
-                            } else {
-                                restart_main(hwnd);
-                            }
-                        }
-                        Err(_) => restart_main(hwnd),
-                    }
-                } else if action == "hold-2s" {
-                    perform_main_action(hwnd, action);
-                    let _ = repaint(hwnd);
+                    LRESULT(0)
                 } else {
-                    PENDING_ACTION.store(i as u8, Ordering::SeqCst);
+                    FLASH.store(i as u8, Ordering::SeqCst);
+                    unsafe {
+                        let _ = KillTimer(Some(hwnd), ACTION_CLOSE_TIMER_ID as usize);
+                        let _ = KillTimer(Some(hwnd), FLASH_TIMER_ID as usize);
+                        let _ = SetTimer(Some(hwnd), FLASH_TIMER_ID as usize, FLASH_MS, None);
+                    }
+                    if action == "drag" {
+                        let _ = repaint(hwnd);
+                        let (px, py) = anchor();
+                        let (dx, dy) = position_for_size(px, py, DPAD_SIZE);
+                        MAIN_HWNDA.store(hwnd.0 as isize, Ordering::SeqCst);
+                        PENDING_ACTION.store(255, Ordering::SeqCst);
+                        disarm_cursor_move();
+                        kill_all_timers(hwnd);
+                        ShowWindow(hwnd, SW_HIDE);
+                        match create_dpad(dx, dy) {
+                            Ok(dh) => {
+                                if repaint_dpad(dh).is_ok() {
+                                    DPAD_HWNDA.store(dh.0 as isize, Ordering::SeqCst);
+                                    ShowWindow(dh, SW_SHOW);
+                                    set_visible(dh);
+                                } else {
+                                    restart_main(hwnd);
+                                }
+                            }
+                            Err(_) => restart_main(hwnd),
+                        }
+                    } else if action == "move" {
+                        let _ = repaint(hwnd);
+                        let (px, py) = anchor();
+                        let (dx, dy) = position_for_size(px, py, MOVE_SIZE);
+                        MAIN_HWNDA.store(hwnd.0 as isize, Ordering::SeqCst);
+                        PENDING_ACTION.store(255, Ordering::SeqCst);
+                        disarm_cursor_move();
+                        kill_all_timers(hwnd);
+                        let _ = ShowWindow(hwnd, SW_HIDE);
+                        match create_move(dx, dy) {
+                            Ok(mv) => {
+                                if repaint_move(mv).is_ok() {
+                                    MOVE_HWNDA.store(mv.0 as isize, Ordering::SeqCst);
+                                    let _ = ShowWindow(mv, SW_SHOW);
+                                    set_visible(mv);
+                                } else {
+                                    restart_main(hwnd);
+                                }
+                            }
+                            Err(_) => restart_main(hwnd),
+                        }
+                    } else {
+                        PENDING_ACTION.store(i as u8, Ordering::SeqCst);
+                    }
+                    LRESULT(0)
                 }
-                LRESULT(0)
             } else {
                 LRESULT(0)
             }
@@ -1304,12 +1329,6 @@ unsafe extern "system" fn main_wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lp
         }
         WM_KEYDOWN if wparam.0 as u16 == VK_ESCAPE.0 => {
             close_app(hwnd);
-            LRESULT(0)
-        }
-        WM_TIMER if wparam.0 == HOLD2S_TIMER_ID as usize => {
-            release_hold_if_active();
-            println!("action: hold-2s — released after 2s");
-            schedule_action_close(hwnd);
             LRESULT(0)
         }
         WM_TIMER if wparam.0 == RESTORE_TIMER_ID as usize => {
