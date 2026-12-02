@@ -54,9 +54,7 @@ pub fn readd() -> Result<()> {
     nid.hIcon = icon(!crate::config::detection_enabled());
     unsafe { Shell_NotifyIconW(NIM_ADD, &nid).ok()? };
     let sv = unsafe { Shell_NotifyIconW(NIM_SETVERSION, &nid) };
-    println!("tray: NIM_SETVERSION(v4) = {}", sv.as_bool());
     ADDED.store(true, Ordering::SeqCst);
-    println!("tray: icon added (launcher — tap opens settings, v4)");
     Ok(())
 }
 
@@ -68,7 +66,6 @@ pub fn update_icon() {
     nid.hIcon = icon(!crate::config::detection_enabled());
     unsafe {
         if Shell_NotifyIconW(NIM_MODIFY, &nid).as_bool() {
-            println!("tray: icon updated (detection {})", if crate::config::detection_enabled() { "on" } else { "paused" });
         }
     }
 }
@@ -79,7 +76,6 @@ pub fn remove() {
         unsafe {
             let _ = Shell_NotifyIconW(NIM_DELETE, &nid);
         }
-        println!("tray: icon removed");
     }
     unsafe {
         for s in [&ICON_ACTIVE, &ICON_PAUSED] {

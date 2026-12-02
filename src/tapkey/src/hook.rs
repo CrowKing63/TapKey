@@ -33,7 +33,6 @@ pub fn msg_hwnd() -> HWND {
 pub fn install(msg_hwnd: HWND) -> Result<()> {
     MSG_HWND.store(msg_hwnd.0 as isize, Ordering::SeqCst);
     let h = unsafe { SetWindowsHookExW(WH_MOUSE_LL, Some(hook_proc), None, 0) }?;
-    println!("hook: WH_MOUSE_LL installed (pass-through double-tap, window {}ms)", crate::config::double_tap_window_ms());
     let _ = h;
     Ok(())
 }
@@ -126,7 +125,6 @@ fn on_tap_down(x: i32, y: i32) -> TapVerdict {
     let mut last = LAST.lock().unwrap();
     if let Some(l) = *last {
         if now - l.t <= crate::config::double_tap_window_ms() && within(x, y, l.x, l.y) {
-            println!("double-tap @ ({},{}) gap={}ms — opening overlay (t2 swallowed, t1 passed)", l.x, l.y, now - l.t);
             let h = msg_hwnd();
             if !h.is_invalid() {
                 unsafe { let _ = PostMessageW(None, WM_TAPKEY_OPEN, WPARAM(l.x as usize), LPARAM(l.y as isize)); }
@@ -147,7 +145,6 @@ fn on_tap_up(x: i32, y: i32) -> TapVerdict {
         && now.saturating_sub(HOLD_DOWN_AT.load(Ordering::SeqCst)) <= crate::config::double_tap_window_ms()
     {
         PENDING_UPS.fetch_sub(1, Ordering::SeqCst);
-        println!("lup: swallowed t2 up @ ({x},{y})");
         return TapVerdict::Swallow;
     }
     TapVerdict::Pass

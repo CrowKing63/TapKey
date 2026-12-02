@@ -174,7 +174,6 @@ fn execute(hwnd: HWND, i: usize) {
                 let _ = DestroyWindow(hwnd);
             }
             SETTINGS_HWND.store(0, Ordering::SeqCst);
-            println!("settings: quit requested");
             unsafe { PostQuitMessage(0) };
         }
         _ => {}
@@ -189,7 +188,6 @@ fn close_settings(hwnd: HWND) {
     SETTINGS_HWND.store(0, Ordering::SeqCst);
     FLASH.store(255, Ordering::SeqCst);
     STATUS.store(0, Ordering::SeqCst);
-    println!("settings: closed");
 }
 
 pub fn open() {
@@ -214,7 +212,6 @@ pub fn open() {
     match create(x, y) {
         Ok(hwnd) => {
             if repaint(hwnd).is_err() {
-                println!("settings: first blit failed — closing");
                 unsafe { let _ = DestroyWindow(hwnd); }
                 return;
             }
@@ -224,10 +221,8 @@ pub fn open() {
                 let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0,
                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
             }
-            println!("settings: open @ ({x},{y})");
         }
         Err(e) => {
-            println!("settings: create failed: {e:?}");
         }
     }
 }
@@ -269,7 +264,6 @@ unsafe extern "system" fn settings_wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM
                 y: ((lp >> 16) & 0xFFFF) as i16 as i32,
             };
             let hit = hit_test(p);
-            println!("settings: down @ ({},{}) -> btn={:?}", p.x, p.y, hit);
             if let Some(i) = hit {
                 FLASH.store(i as u8, Ordering::SeqCst);
                 let _ = KillTimer(Some(hwnd), FLASH_TIMER_ID);

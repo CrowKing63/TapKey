@@ -39,31 +39,25 @@ pub fn scroll_notches() -> i32 {
 pub fn set_double_tap_window_ms(v: i32) {
     let v = v.clamp(20, 1000);
     DOUBLE_TAP_WINDOW_MS.store(v as u32, Ordering::Relaxed);
-    println!("config: double_tap_window_ms = {v}");
 }
 pub fn set_tap_radius_px(v: i32) {
     let v = v.clamp(0, 20);
     TAP_RADIUS_PX.store(v, Ordering::Relaxed);
-    println!("config: tap_radius_px = {v}");
 }
 pub fn set_overlay_idle_ms(v: i32) {
     let v = v.clamp(1000, 60000);
     OVERLAY_IDLE_MS.store(v as u32, Ordering::Relaxed);
-    println!("config: overlay_idle_ms = {v}");
 }
 pub fn set_detection_enabled(v: bool) {
     DETECTION_ENABLED.store(v, Ordering::Relaxed);
-    println!("config: detection_enabled = {v}");
 }
 pub fn set_move_hold_ms(v: i32) {
     let v = v.clamp(50, 1000);
     MOVE_HOLD_MS.store(v as u32, Ordering::Relaxed);
-    println!("config: move_hold_ms = {v}");
 }
 pub fn set_scroll_notches(v: i32) {
     let v = v.clamp(1, 10);
     SCROLL_NOTCHES.store(v, Ordering::Relaxed);
-    println!("config: scroll_notches = {v}");
 }
 
 pub fn path() -> PathBuf {
@@ -78,7 +72,6 @@ pub fn load() {
     let text = match std::fs::read_to_string(&p) {
         Ok(t) => t,
         Err(_) => {
-            println!("config: no tapkey.toml next to exe — built-in defaults");
             return;
         }
     };
@@ -127,17 +120,6 @@ pub fn load() {
             _ => {}
         }
     }
-    println!(
-        "config: loaded {} (window={}ms radius={}px idle={}ms dot={}px move={}ms scroll={} notches detection={})",
-        p.display(),
-        double_tap_window_ms(),
-        tap_radius_px(),
-        overlay_idle_ms(),
-        anchor_dot_px(),
-        move_hold_ms(),
-        scroll_notches(),
-        if detection_enabled() { "on" } else { "paused" }
-    );
 }
 
 pub fn save() -> bool {
@@ -162,12 +144,10 @@ pub fn save() -> bool {
     match std::fs::write(&p, text) {
         Ok(_) => {
             SAVE_FAILED.store(false, Ordering::Relaxed);
-            println!("config: saved {}", p.display());
             true
         }
         Err(e) => {
             SAVE_FAILED.store(true, Ordering::Relaxed);
-            println!("config: SAVE FAILED ({}): {e} — keeping values in memory", p.display());
             false
         }
     }
@@ -175,7 +155,6 @@ pub fn save() -> bool {
 
 pub fn warn_if_save_failed() {
     if SAVE_FAILED.swap(false, Ordering::Relaxed) {
-        println!("config: warning — last save failed; changes were not persisted");
         unsafe {
             MessageBoxW(
                 None,

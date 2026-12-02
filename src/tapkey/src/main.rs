@@ -14,7 +14,6 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 unsafe extern "system" fn msg_wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if msg == tray::WM_TRAY {
         let lp = (lparam.0 & 0xFFFF) as u32;
-        println!("tray: callback wp={} lp=0x{:X} (code=0x{lp:X})", wparam.0, lparam.0);
         if lp == WM_LBUTTONUP || lp == 0x0400 || lp == 0x0401 {
             settings::open();
         }
@@ -48,7 +47,6 @@ fn main() -> Result<()> {
 
     hook::install(msg_hwnd)?;
     tray::install(msg_hwnd)?;
-    println!("tapkey ready — tray-resident; double-tap opens the overlay, tray tap opens settings");
 
     if std::env::args().any(|a| a == "--probe-move") {
         let cx = unsafe { GetSystemMetrics(SM_CXSCREEN) } / 2;
@@ -79,7 +77,6 @@ fn main() -> Result<()> {
     }
     tray::remove();
     config::warn_if_save_failed();
-    println!("tapkey: exited");
     Ok(())
 }
 
@@ -88,10 +85,9 @@ fn open_overlay(px: i32, py: i32) -> Option<HWND> {
     let (x, y) = overlay::position_for_anchor(px, py);
     let h = match overlay::create_overlay(x, y) {
         Ok(h) => h,
-        Err(e) => { println!("overlay: create failed: {e:?}"); return None; }
+        Err(e) => { return None; }
     };
     if overlay::repaint(h).is_err() {
-        println!("overlay: first blit failed — closing panel");
         unsafe { let _ = DestroyWindow(h); }
         hook::detection_set(true);
         return None;
@@ -101,6 +97,5 @@ fn open_overlay(px: i32, py: i32) -> Option<HWND> {
     overlay::reset_idle_timer();
     overlay::move_anchor(px, py);
     hook::detection_set(false);
-    println!("overlay: open @ ({x},{y}), anchor P ({px},{py})");
     Some(h)
 }
