@@ -677,19 +677,6 @@ fn draw_chevron(buf: &mut [u32], img_w: i32, img_h: i32, btn: &Btn, dir: u8, col
     stroke_seg(buf, img_w, img_h, bx, by, cx2, cy2, S, color);
 }
 
-fn draw_ring(buf: &mut [u32], img_w: i32, img_h: i32, cx: f64, cy: f64, radius: f64, stroke: f64, color: u32) {
-    let m = (radius + stroke).ceil() as i32 + 1;
-    for py in (cy - m as f64).max(0.0).floor() as i32..(cy + m as f64).min(img_h as f64).ceil() as i32 {
-        for px in (cx - m as f64).max(0.0).floor() as i32..(cx + m as f64).min(img_w as f64).ceil() as i32 {
-            let d = ((px as f64 - cx) * (px as f64 - cx) + (py as f64 - cy) * (py as f64 - cy)).sqrt() - radius;
-            let cov = (stroke / 2.0 + 0.5 - d.abs()).clamp(0.0, 1.0);
-            if cov > 0.0 {
-                over(&mut buf[(py * img_w + px) as usize], color, cov);
-            }
-        }
-    }
-}
-
 fn draw_mouse(buf: &mut [u32], img_w: i32, img_h: i32, btn: &Btn, color: u32) {
     let (x, y, w, h) = btn.rect;
     let cx = x + w / 2.0;
